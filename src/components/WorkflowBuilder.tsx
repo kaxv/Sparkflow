@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type ComponentType } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowDown,
@@ -22,7 +22,7 @@ import { getFirebaseDb } from '@/lib/firebase/client';
 import { flattenPayloadKeys } from '@/lib/template';
 import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
 
-const ICONS: Record<string, React.ComponentType<{ className?: string }>> = {
+const ICONS: Record<string, ComponentType<{ className?: string }>> = {
   Webhook,
   Download,
   Video,
@@ -43,17 +43,21 @@ export function WorkflowBuilder({
   const router = useRouter();
   const moduleMap = useMemo(() => new Map(modules.map((m) => [m.slug, m])), [modules]);
 
-  const defaultSteps: WorkflowStep[] = useMemo(() => {
+  const defaultSteps = useMemo<WorkflowStep[]>(() => {
     if (initialWorkflow?.steps?.length) return initialWorkflow.steps;
     const starter = ['webhook_trigger', 'http_downloader', 'facebook_video_uploader'];
     return starter
       .filter((s) => moduleMap.has(s))
-      .map((slug) => ({
-        id: makeStepId(),
-        module_slug: slug,
-        label: moduleMap.get(slug)!.name,
-        config: slug === 'http_downloader' ? { url_field: 'video_url' } : {},
-      }));
+      .map((slug): WorkflowStep => {
+        const config: Record<string, string> =
+          slug === 'http_downloader' ? { url_field: 'video_url' } : {};
+        return {
+          id: makeStepId(),
+          module_slug: slug,
+          label: moduleMap.get(slug)!.name,
+          config,
+        };
+      });
   }, [initialWorkflow, moduleMap]);
 
   const [origin, setOrigin] = useState('');
@@ -101,7 +105,12 @@ export function WorkflowBuilder({
     return () => unsub();
   }, [workflowId, listening]);
 
-  const webhookUrl = webhookId && origin ? `${origin}/api/webhook/${webhookId}` : webhookId ? `/api/webhook/${webhookId}` : '';
+  const webhookUrl =
+    webhookId && origin
+      ? `${origin}/api/webhook/${webhookId}`
+      : webhookId
+        ? `/api/webhook/${webhookId}`
+        : '';
 
   const payloadFields = useMemo(() => flattenPayloadKeys(testPayload), [testPayload]);
 
@@ -114,7 +123,10 @@ export function WorkflowBuilder({
   function addModuleStep() {
     if (!addSlug || !moduleMap.has(addSlug)) return;
     const def = moduleMap.get(addSlug)!;
-    setSteps((prev) => [...prev, { id: makeStepId(), module_slug: addSlug, label: def.name, config: {} }]);
+    setSteps((prev) => [
+      ...prev,
+      { id: makeStepId(), module_slug: addSlug, label: def.name, config: {} },
+    ]);
     setAddSlug('');
   }
 
@@ -159,7 +171,11 @@ export function WorkflowBuilder({
     setWorkflowId(data.id);
     setWebhookId(data.webhook_id);
     setSteps(data.steps ?? steps);
-    setNotice(enableListening ? 'Listening for POST test data on your Webhook URL…' : 'Workflow saved & secrets encrypted!');
+    setNotice(
+      enableListening
+        ? 'Listening for POST test data on your Webhook URL…'
+        : 'Workflow saved & secrets encrypted!'
+    );
     return data as Workflow;
   }
 
@@ -189,7 +205,9 @@ export function WorkflowBuilder({
                 : 'bg-slate-500/15 text-slate-500'
             }`}
           >
-            <span className={`h-2 w-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`} />
+            <span
+              className={`h-2 w-2 rounded-full ${isActive ? 'bg-emerald-500' : 'bg-slate-400'}`}
+            />
             {isActive ? 'Active' : 'Paused'}
           </button>
           <button
@@ -245,10 +263,16 @@ export function WorkflowBuilder({
                   </div>
                   {!isTrigger && (
                     <div className="flex items-center gap-1">
-                      <button onClick={() => moveStep(idx, -1)} className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                      <button
+                        onClick={() => moveStep(idx, -1)}
+                        className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
                         <ArrowUp className="h-4 w-4" />
                       </button>
-                      <button onClick={() => moveStep(idx, 1)} className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800">
+                      <button
+                        onClick={() => moveStep(idx, 1)}
+                        className="rounded p-1.5 hover:bg-slate-100 dark:hover:bg-slate-800"
+                      >
                         <ArrowDown className="h-4 w-4" />
                       </button>
                       <button
@@ -270,7 +294,8 @@ export function WorkflowBuilder({
                     return (
                       <div key={field.key}>
                         <label className="mb-1 block text-xs font-medium text-slate-600 dark:text-slate-300">
-                          {field.label} {field.required && <span className="text-rose-500">*</span>}
+                          {field.label}{' '}
+                          {field.required && <span className="text-rose-500">*</span>}
                         </label>
                         {field.type === 'textarea' ? (
                           <textarea
@@ -288,7 +313,9 @@ export function WorkflowBuilder({
                           >
                             <option value="">Select option…</option>
                             {(field.options ?? []).map((opt) => (
-                              <option key={opt} value={opt}>{opt}</option>
+                              <option key={opt} value={opt}>
+                                {opt}
+                              </option>
                             ))}
                           </select>
                         ) : field.type === 'password_encrypted' ? (
@@ -302,10 +329,16 @@ export function WorkflowBuilder({
                             />
                             <button
                               type="button"
-                              onClick={() => setRevealMap((r) => ({ ...r, [revealKey]: !r[revealKey] }))}
+                              onClick={() =>
+                                setRevealMap((r) => ({ ...r, [revealKey]: !r[revealKey] }))
+                              }
                               className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
                             >
-                              {revealed ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                              {revealed ? (
+                                <EyeOff className="h-4 w-4" />
+                              ) : (
+                                <Eye className="h-4 w-4" />
+                              )}
                             </button>
                           </div>
                         ) : (
@@ -318,26 +351,27 @@ export function WorkflowBuilder({
                           />
                         )}
 
-                        {payloadFields.length > 0 && (field.type === 'variable_mapper' || field.type === 'textarea') && (
-                          <div className="mt-2 flex flex-wrap gap-1.5">
-                            {payloadFields.map((pf) => (
-                              <button
-                                key={pf.path}
-                                type="button"
-                                onClick={() =>
-                                  updateField(
-                                    step.id,
-                                    field.key,
-                                    field.type === 'textarea' ? `${val}{{${pf.path}}}` : pf.path
-                                  )
-                                }
-                                className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-mono text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300"
-                              >
-                                {`{{${pf.path}}}`}
-                              </button>
-                            ))}
-                          </div>
-                        )}
+                        {payloadFields.length > 0 &&
+                          (field.type === 'variable_mapper' || field.type === 'textarea') && (
+                            <div className="mt-2 flex flex-wrap gap-1.5">
+                              {payloadFields.map((pf) => (
+                                <button
+                                  key={pf.path}
+                                  type="button"
+                                  onClick={() =>
+                                    updateField(
+                                      step.id,
+                                      field.key,
+                                      field.type === 'textarea' ? `${val}{{${pf.path}}}` : pf.path
+                                    )
+                                  }
+                                  className="rounded bg-indigo-500/10 px-2 py-0.5 text-[11px] font-mono text-indigo-600 hover:bg-indigo-500/20 dark:text-indigo-300"
+                                >
+                                  {`{{${pf.path}}}`}
+                                </button>
+                              ))}
+                            </div>
+                          )}
                       </div>
                     );
                   })}
@@ -363,13 +397,18 @@ export function WorkflowBuilder({
                             }}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3 py-2 text-xs font-medium text-white dark:bg-slate-100 dark:text-slate-900"
                           >
-                            {copied ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
+                            {copied ? (
+                              <Check className="h-3.5 w-3.5 text-emerald-400" />
+                            ) : (
+                              <Copy className="h-3.5 w-3.5" />
+                            )}
                             {copied ? 'Copied' : 'Copy URL'}
                           </button>
                         </div>
                       ) : (
                         <p className="text-xs text-slate-500">
-                          Click <b>Listen for Test Data</b> or <b>Save Workflow</b> to generate your unique endpoint URL.
+                          Click <b>Listen for Test Data</b> or <b>Save Workflow</b> to generate your
+                          unique endpoint URL.
                         </p>
                       )}
 
