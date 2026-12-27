@@ -72,7 +72,6 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     throw new Error('Blocked internal hostname.');
   }
 
-  // Literal IP check
   if (IPV4_REGEX.test(host) || host.includes(':')) {
     if (isPrivateIp(host)) {
       throw new Error(`Blocked private/loopback IP target: ${host}`);
@@ -80,7 +79,6 @@ export async function assertSafeExternalUrl(rawUrl: string): Promise<URL> {
     return parsed;
   }
 
-  // Hostname resolution check via Cloudflare DNS-over-HTTPS (works natively on Workers)
   const [ipv4s, ipv6s] = await Promise.all([
     resolveViaDoH(host, 'A').catch(() => [] as string[]),
     resolveViaDoH(host, 'AAAA').catch(() => [] as string[]),
