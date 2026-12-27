@@ -32,16 +32,96 @@ function base64ToBytes(b64: string): Uint8Array {
   return bytes;
 }
 
-async function importAesKey(usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
-  const hex = process.env.ENCRYPTION_KEY;
-  if (!hex || !/^[0-9a-fA-F]{64}$/.test(hex)) {
-    throw new Error('ENCRYPTION_KEY must be set to a 64-character hex string (32 bytes).');
+function normalizePemBody(rawPem: string): string {
+  return rawPem
+    .replace(/\\n/g, '\n')
+    .replace(/^"|"$/g, '')
+    .replace(/-----BEGIN [A-Z ]+-----/g, '')
+    .replace(/-----END [A-Z ]+-----/g, '')
+    .replace(/\s+/g, '');
+}
+
+function readFallbackKeyMaterial(): { pemBody: string; saltId: string } | null {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    let candidate = rawJson;
+    if (
+      (candidate.startsWith("'") && candidate.endsWith("'")) ||
+      (candidate.startsWith('"') && candidate.endsWith('"'))
+    ) {
+      const inner = candidate.slice(1, -1).trim();
+      if (inner.startsWith('{') && inner.endsWith('}')) {
+        candidate = inner;
+      }
+    }
+    try {
+      const parsed = JSON.parse(candidate) as {
+        client_email?: string;
+        private_key?: string;
+      };
+      if (parsed.private_key && parsed.client_email) {
+        return {
+          pemBody: normalizePemBody(parsed.private_key),
+          saltId: parsed.client_email,
+        };
+      }
+    } catch {
+      return null;
+    }
   }
-  const keyBytes = hexToBytes(hex);
-  return globalThis.crypto.subtle.importKey(
+
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY;
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  if (privateKey && clientEmail) {
+    return {
+      pemBody: normalizePemBody(privateKey),
+      saltId: clientEmail,
+    };
+  }
+  return null;
+}
+
+async function importAesKey(usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
+  const hex = process.env.ENCRYPTION_KEY?.trim();
+  if (hex) {
+    if (!/^[0-9a-fA-F]{64}$/.test(hex)) {
+      throw new Error('ENCRYPTION_KEY must be set to a 64-character hex string (32 bytes).');
+    }
+    const keyBytes = hexToBytes(hex);
+    return globalThis.crypto.subtle.importKey(
+      'raw',
+      keyBytes as BufferSource,
+      { name: 'AES-GCM' },
+      false,
+      [usage]
+    );
+  }
+
+  // Zero-extra-variable fallback: derive 256-bit AES-GCM key via HKDF-SHA256 from Service Account key
+  const material = readFallbackKeyMaterial();
+  if (!material || !material.pemBody) {
+    throw new Error(
+      'Missing ENCRYPTION_KEY (and no valid FIREBASE_SERVICE_ACCOUNT_JSON found to derive one).'
+    );
+  }
+
+  const hkdfBaseKey = await globalThis.crypto.subtle.importKey(
     'raw',
-    keyBytes as BufferSource,
-    { name: 'AES-GCM' },
+    encoder.encode(material.pemBody) as BufferSource,
+    'HKDF',
+    false,
+    ['deriveKey']
+  );
+
+  return globalThis.crypto.subtle.deriveKey(
+    {
+      name: 'HKDF',
+      hash: 'SHA-256',
+      salt: encoder.encode(`sparkflow-aes-256-gcm-v1:${material.saltId}`) as BufferSource,
+      info: encoder.encode('credential-encryption') as BufferSource,
+    },
+    hkdfBaseKey,
+    { name: 'AES-GCM', length: 256 },
     false,
     [usage]
   );
