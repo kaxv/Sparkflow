@@ -21,7 +21,9 @@ import {
   Moon,
   Zap,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { signOut } from 'firebase/auth';
+import { getFirebaseAuth } from '@/lib/firebase/client';
+import { AuthSessionSync } from './AuthSessionSync';
 import { useTheme } from './ThemeProvider';
 import type { Profile } from '@/lib/types';
 
@@ -50,8 +52,8 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
   const [open, setOpen] = useState(false);
 
   async function handleLogout() {
-    const supabase = createClient();
-    await supabase.auth.signOut();
+    await signOut(getFirebaseAuth()).catch(() => {});
+    await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
     router.push('/login');
     router.refresh();
   }
@@ -67,6 +69,7 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
 
   return (
     <div className="flex min-h-screen bg-slate-50 dark:bg-slate-950">
+      <AuthSessionSync />
       {open && (
         <div
           className="fixed inset-0 z-30 bg-black/50 lg:hidden"
