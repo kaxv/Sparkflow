@@ -29,7 +29,9 @@ export interface ModuleDefinition {
   is_active: boolean;
   is_system: boolean;
   sort_order: number;
+  created_by?: string | null;
   created_at?: string;
+  updated_at?: string;
 }
 
 export interface WorkflowStep {
@@ -44,6 +46,7 @@ export interface Workflow {
   user_id: string;
   name: string;
   webhook_id: string;
+  webhook_secret?: string | null;
   is_active: boolean;
   is_listening_test: boolean;
   last_test_payload: Record<string, unknown> | null;
@@ -67,6 +70,7 @@ export interface ExecutionLog {
   error_message: string | null;
   fb_video_id: string | null;
   duration_ms: number | null;
+  metadata?: Record<string, unknown>;
   created_at: string;
 }
 
@@ -77,4 +81,13 @@ export interface Profile {
   role: 'user' | 'admin';
   max_workflows: number | null;
   created_at: string;
+}
+
+export interface SystemSettings {
+  site_name: string;
+  allow_public_signups: boolean;
+  max_file_size_mb: number;
+  default_workflow_limit: number | null;
+  seeded_modules_v1?: boolean;
+  updated_at?: string;
 }
