@@ -1,6 +1,5 @@
 'use client';
 import { useEffect, useState } from 'react';
-import { createClient } from '@/lib/supabase/client';
 
 export default function AdminSettingsPage() {
   const [siteName, setSiteName] = useState('Sparkflow');
@@ -10,14 +9,16 @@ export default function AdminSettingsPage() {
   const [msg, setMsg] = useState('');
 
   useEffect(() => {
-    const supabase = createClient();
-    supabase.from('system_settings').select('*').eq('id', 1).single().then(({ data }) => {
-      if (!data) return;
-      setSiteName(data.site_name);
-      setAllowSignups(data.allow_public_signups);
-      setMaxFileMb(data.max_file_size_mb);
-      setDefaultLimit(data.default_workflow_limit ?? '');
-    });
+    fetch('/api/admin/settings')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (!data) return;
+        setSiteName(data.site_name ?? 'Sparkflow');
+        setAllowSignups(Boolean(data.allow_public_signups));
+        setMaxFileMb(Number(data.max_file_size_mb ?? 100));
+        setDefaultLimit(data.default_workflow_limit ?? '');
+      })
+      .catch(() => {});
   }, []);
 
   async function save(e: React.FormEvent) {
