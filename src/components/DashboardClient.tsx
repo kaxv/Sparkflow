@@ -10,7 +10,15 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import {
+  collection,
+  limit,
+  onSnapshot,
+  orderBy,
+  query,
+  where,
+} from 'firebase/firestore';
+import { getFirebaseDb } from '@/lib/firebase/client';
 import type { ExecutionLog, Workflow } from '@/lib/types';
 
 function formatMB(bytes: number) {
@@ -40,35 +48,60 @@ export function DashboardClient({
   const [failedCount, setFailedCount] = useState(initialFailedCount);
   const [totalBytes, setTotalBytes] = useState(initialBytesTotal);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [liveWarning, setLiveWarning] = useState<string | null>(null);
 
   useEffect(() => {
-    const supabase = createClient();
-    const channel = supabase
-      .channel('realtime-dashboard-logs')
-      .on(
-        'postgres_changes',
-        {
-          event: 'INSERT',
-          schema: 'public',
-          table: 'execution_logs',
-          filter: `user_id=eq.${userId}`,
-        },
-        (payload) => {
-          const row = payload.new as ExecutionLog;
-          setLogs((prev) => [row, ...prev].slice(0, 25));
-          if (row.status === 'success') {
-            setSuccessCount((c) => c + 1);
-            setTotalBytes((b) => b + Number(row.file_size_bytes || 0));
-          } else if (row.status === 'failed') {
-            setFailedCount((c) => c + 1);
+    const db = getFirebaseDb();
+    const logsQuery = query(
+      collection(db, 'execution_logs'),
+      where('user_id', '==', userId),
+      orderBy('created_at', 'desc'),
+      limit(25)
+    );
+
+    const seenIds = new Set(initialLogs.map((l) => l.id));
+    let isInitial = true;
+
+    const unsub = onSnapshot(
+      logsQuery,
+      (snapshot) => {
+        setLiveWarning(null);
+        const rows = snapshot.docs.map((docSnap) => ({
+          id: docSnap.id,
+          ...(docSnap.data() as Omit<ExecutionLog, 'id'>),
+        }));
+        setLogs(rows);
+
+        if (isInitial) {
+          for (const docSnap of snapshot.docs) seenIds.add(docSnap.id);
+          isInitial = false;
+          return;
+        }
+
+        for (const change of snapshot.docChanges()) {
+          if (change.type === 'added' && !seenIds.has(change.doc.id)) {
+            seenIds.add(change.doc.id);
+            const row = change.doc.data() as ExecutionLog;
+            if (row.status === 'success') {
+              setSuccessCount((c) => c + 1);
+              setTotalBytes((b) => b + Number(row.file_size_bytes || 0));
+            } else if (row.status === 'failed') {
+              setFailedCount((c) => c + 1);
+            }
           }
         }
-      )
-      .subscribe();
+      },
+      (err) => {
+        setLiveWarning(
+          err.message.includes('index')
+            ? 'Deploy firebase/firestore.indexes.json for live Firestore log updates.'
+            : 'Realtime listener paused — refresh page or check Firestore Rules.'
+        );
+      }
+    );
 
-    return () => {
-      supabase.removeChannel(channel);
-    };
+    return () => unsub();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
   async function toggleWorkflow(wf: Workflow) {
@@ -94,7 +127,7 @@ export function DashboardClient({
         <div>
           <h1 className="text-2xl font-bold">Dashboard</h1>
           <p className="text-sm text-slate-500 dark:text-slate-400">
-            Live automation status & real-time webhook execution monitor.
+            Live automation status &amp; real-time Firestore execution monitor.
           </p>
         </div>
         <Link
@@ -105,6 +138,12 @@ export function DashboardClient({
           Create Automation
         </Link>
       </div>
+
+      {liveWarning && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-600 dark:text-amber-300">
+          {liveWarning}
+        </div>
+      )}
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
