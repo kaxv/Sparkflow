@@ -1,20 +1,28 @@
+import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
-import { createClient } from './supabase/server';
+import { SESSION_COOKIE_NAME } from './firebase/config';
+import { fsGetDoc } from './firebase/firestore-rest';
+import { verifyFirebaseIdToken } from './firebase/server-auth';
 import type { Profile } from './types';
 
-export async function getSessionProfile(): Promise<{ userId: string; profile: Profile } | null> {
-  const supabase = await createClient();
-  const { data: { user }, error } = await supabase.auth.getUser();
-  if (error || !user) return null;
+export async function getRequestUser(): Promise<{ userId: string; email: string; profile: Profile } | null> {
+  const cookieStore = await cookies();
+  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) return null;
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('id, email, full_name, role, max_workflows, created_at')
-    .eq('id', user.id)
-    .single();
+  const decoded = await verifyFirebaseIdToken(token);
+  if (!decoded) return null;
 
+  const profile = await fsGetDoc<Profile>(`profiles/${decoded.uid}`);
   if (!profile) return null;
-  return { userId: user.id, profile: profile as Profile };
+
+  return { userId: decoded.uid, email: decoded.email, profile };
+}
+
+export async function getSessionProfile(): Promise<{ userId: string; profile: Profile } | null> {
+  const user = await getRequestUser();
+  if (!user) return null;
+  return { userId: user.userId, profile: user.profile };
 }
 
 export async function requireUser() {
