@@ -17,8 +17,6 @@ import {
   Video,
   Blocks,
 } from 'lucide-react';
-import { doc, onSnapshot } from 'firebase/firestore';
-import { getFirebaseDb } from '@/lib/firebase/client';
 import { flattenPayloadKeys } from '@/lib/template';
 import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
 
@@ -80,29 +78,52 @@ export function WorkflowBuilder({
     setOrigin(window.location.origin);
   }, []);
 
-  // Realtime Firestore listener on secret-free workflow_test_listeners/{workflowId}
+  // Lazy-load Firestore client SDK strictly in browser for secret-free test payload listener
   useEffect(() => {
     if (!workflowId || !listening) return;
-    const db = getFirebaseDb();
-    const unsub = onSnapshot(
-      doc(db, 'workflow_test_listeners', workflowId),
-      (snap) => {
-        if (!snap.exists()) return;
-        const data = snap.data() as {
-          last_test_payload?: Record<string, unknown> | null;
-          is_listening_test?: boolean;
-        };
-        if (data.last_test_payload && data.is_listening_test === false) {
-          setTestPayload(data.last_test_payload);
-          setListening(false);
-          setNotice('Test JSON payload received!');
+    let active = true;
+    let unsub: (() => void) | undefined;
+
+    void (async () => {
+      try {
+        const [{ doc, onSnapshot }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('@/lib/firebase/client'),
+        ]);
+        if (!active) return;
+
+        const db = getFirebaseDb();
+        unsub = onSnapshot(
+          doc(db, 'workflow_test_listeners', workflowId),
+          (snap) => {
+            if (!active || !snap.exists()) return;
+            const data = snap.data() as {
+              last_test_payload?: Record<string, unknown> | null;
+              is_listening_test?: boolean;
+            };
+            if (data.last_test_payload && data.is_listening_test === false) {
+              setTestPayload(data.last_test_payload);
+              setListening(false);
+              setNotice('Test JSON payload received!');
+            }
+          },
+          () => {
+            if (active) {
+              setNotice('Could not attach live test listener — check Firestore Rules.');
+            }
+          }
+        );
+      } catch {
+        if (active) {
+          setNotice('Could not initialize live test listener in browser.');
         }
-      },
-      () => {
-        setNotice('Could not attach live test listener — check Firestore Rules.');
       }
-    );
-    return () => unsub();
+    })();
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [workflowId, listening]);
 
   const webhookUrl =
