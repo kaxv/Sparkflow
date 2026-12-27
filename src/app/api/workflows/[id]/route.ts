@@ -1,26 +1,32 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getRequestUser } from '@/lib/auth';
+import { ensureSeedData } from '@/lib/firebase/bootstrap';
+import { fsDeleteDoc, fsGetDoc, fsQuery, fsSetDoc, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
 import { encryptWorkflowSteps, maskWorkflowSteps } from '@/lib/workflow-secrets';
-import type { ModuleDefinition, WorkflowStep } from '@/lib/types';
+import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(
   _req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const [{ data: wf, error }, { data: modules }] = await Promise.all([
-    supabase.from('workflows').select('*').eq('id', id).eq('user_id', user.id).single(),
-    supabase.from('module_definitions').select('*'),
+  await ensureSeedData();
+  const [wf, modules] = await Promise.all([
+    fsGetDoc<Workflow>(`workflows/${id}`),
+    fsQuery<ModuleDefinition>('module_definitions'),
   ]);
-  if (error || !wf) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  if (!wf || wf.user_id !== user.userId) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
 
   return NextResponse.json({
     ...wf,
-    steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], (modules ?? []) as ModuleDefinition[]),
+    steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
   });
 }
 
@@ -29,17 +35,13 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data: existing } = await supabase
-    .from('workflows')
-    .select('*')
-    .eq('id', id)
-    .eq('user_id', user.id)
-    .single();
-  if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  const existing = await fsGetDoc<Workflow>(`workflows/${id}`);
+  if (!existing || existing.user_id !== user.userId) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
 
   const body = (await req.json()) as {
     name?: string;
@@ -48,7 +50,8 @@ export async function PATCH(
     steps?: WorkflowStep[];
   };
 
-  const { data: modules } = await supabase.from('module_definitions').select('*');
+  await ensureSeedData();
+  const modules = await fsQuery<ModuleDefinition>('module_definitions');
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
   if (typeof body.is_active === 'boolean') updates.is_active = body.is_active;
@@ -56,23 +59,25 @@ export async function PATCH(
   if (Array.isArray(body.steps)) {
     updates.steps = await encryptWorkflowSteps(
       body.steps,
-      (modules ?? []) as ModuleDefinition[],
+      modules,
       (existing.steps ?? []) as WorkflowStep[]
     );
   }
 
-  const { data, error } = await supabase
-    .from('workflows')
-    .update(updates)
-    .eq('id', id)
-    .eq('user_id', user.id)
-    .select()
-    .single();
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const updated = await fsUpdateDoc<Workflow>(`workflows/${id}`, updates);
+
+  if (typeof body.is_listening_test === 'boolean') {
+    await fsSetDoc(`workflow_test_listeners/${id}`, {
+      user_id: user.userId,
+      is_listening_test: body.is_listening_test,
+      last_test_payload: body.is_listening_test ? null : existing.last_test_payload ?? null,
+      last_test_received_at: body.is_listening_test ? null : existing.last_test_received_at ?? null,
+    });
+  }
 
   return NextResponse.json({
-    ...data,
-    steps: maskWorkflowSteps((data.steps ?? []) as WorkflowStep[], (modules ?? []) as ModuleDefinition[]),
+    ...updated,
+    steps: maskWorkflowSteps((updated.steps ?? []) as WorkflowStep[], modules),
   });
 }
 
@@ -81,11 +86,17 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { error } = await supabase.from('workflows').delete().eq('id', id).eq('user_id', user.id);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  const existing = await fsGetDoc<Workflow>(`workflows/${id}`);
+  if (!existing || existing.user_id !== user.userId) {
+    return NextResponse.json({ error: 'Not found' }, { status: 404 });
+  }
+
+  await Promise.all([
+    fsDeleteDoc(`workflows/${id}`),
+    fsDeleteDoc(`workflow_test_listeners/${id}`),
+  ]);
   return NextResponse.json({ ok: true });
 }
