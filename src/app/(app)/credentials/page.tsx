@@ -30,7 +30,7 @@ export default function CredentialsPage() {
         <input required value={name} onChange={(e) => setName(e.target.value)} placeholder="Label" className="rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
         <input required value={provider} onChange={(e) => setProvider(e.target.value)} placeholder="Provider" className="rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
         <input required type="password" value={secret} onChange={(e) => setSecret(e.target.value)} placeholder="Access Token / Key" className="rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950" />
-        <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white">Encrypt & Save</button>
+        <button className="rounded-lg bg-indigo-600 px-4 py-2 text-sm font-medium text-white">Encrypt &amp; Save</button>
       </form>
       <div className="space-y-2">
         {rows.map((r) => (
