@@ -2,14 +2,6 @@
 import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Zap } from 'lucide-react';
-import {
-  createUserWithEmailAndPassword,
-  deleteUser,
-  signInWithEmailAndPassword,
-  signOut,
-  updateProfile,
-} from 'firebase/auth';
-import { getFirebaseAuth } from '@/lib/firebase/client';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -22,45 +14,73 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    let active = true;
+    let unsub: (() => void) | undefined;
+
     fetch('/api/auth/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((d: { allow_public_signups?: boolean } | null) => {
-        if (d && typeof d.allow_public_signups === 'boolean') {
+        if (active && d && typeof d.allow_public_signups === 'boolean') {
           setAllowSignups(d.allow_public_signups);
         }
       })
       .catch(() => {});
 
-    // Silently restore session cookie if Firebase persisted user exists after >1h idle
-    const auth = getFirebaseAuth();
-    const unsub = auth.onAuthStateChanged(async (user) => {
-      if (user) {
-        try {
-          const idToken = await user.getIdToken(true);
-          const res = await fetch('/api/auth/session', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ idToken }),
-          });
-          if (res.ok) {
-            router.replace('/dashboard');
-            router.refresh();
+    // Silently restore session cookie if Firebase persisted user exists
+    void (async () => {
+      try {
+        const { getFirebaseAuth } = await import('@/lib/firebase/client');
+        if (!active) return;
+        const auth = getFirebaseAuth();
+        unsub = auth.onAuthStateChanged(async (user) => {
+          if (!user || !active) return;
+          try {
+            const idToken = await user.getIdToken(true);
+            const res = await fetch('/api/auth/session', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ idToken }),
+            });
+            if (res.ok && active) {
+              router.replace('/dashboard');
+              router.refresh();
+            }
+          } catch {
+            // ignore
           }
-        } catch {
-          // ignore
-        }
+        });
+      } catch {
+        // ignore client init error during hydration
       }
-    });
-    return () => unsub();
+    })();
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
   }, [router]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
-    const auth = getFirebaseAuth();
 
     try {
+      const [
+        {
+          createUserWithEmailAndPassword,
+          deleteUser,
+          signInWithEmailAndPassword,
+          signOut,
+          updateProfile,
+        },
+        { getFirebaseAuth },
+      ] = await Promise.all([
+        import('firebase/auth'),
+        import('@/lib/firebase/client'),
+      ]);
+      const auth = getFirebaseAuth();
+
       if (mode === 'login') {
         const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
         const idToken = await cred.user.getIdToken(true);
