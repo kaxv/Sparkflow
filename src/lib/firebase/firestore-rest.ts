@@ -126,6 +126,16 @@ async function parseErrorMessage(res: Response): Promise<string> {
   return `Firestore HTTP ${res.status}: ${text.slice(0, 200)}`;
 }
 
+export function isMissingIndexError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err);
+  const lower = msg.toLowerCase();
+  return (
+    lower.includes('requires an index') ||
+    lower.includes('index_not_found') ||
+    msg.includes('FAILED_PRECONDITION')
+  );
+}
+
 export async function fsGetDoc<T = Record<string, unknown>>(
   docPath: string
 ): Promise<(T & { id: string }) | null> {
@@ -207,9 +217,14 @@ export interface FsWhereFilter {
   value: FsValueInput;
 }
 
+export interface FsOrderBy {
+  field: string;
+  direction?: 'ASCENDING' | 'DESCENDING';
+}
+
 export interface FsQueryOptions {
   where?: FsWhereFilter[];
-  orderBy?: { field: string; direction?: 'ASCENDING' | 'DESCENDING' }[];
+  orderBy?: FsOrderBy[];
   select?: string[];
   limit?: number;
   offset?: number;
@@ -229,9 +244,100 @@ function buildWhereClause(filters?: FsWhereFilter[]) {
     : { compositeFilter: { op: 'AND', filters: fieldFilters } };
 }
 
-export async function fsQuery<T = Record<string, unknown>>(
+function normalizeComparable(val: unknown): string | number | boolean | null {
+  if (val === undefined || val === null) return null;
+  if (val instanceof Date) return val.toISOString();
+  if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') {
+    return val;
+  }
+  return String(val);
+}
+
+function compareValues(a: unknown, b: unknown): number {
+  const va = normalizeComparable(a);
+  const vb = normalizeComparable(b);
+  if (va === vb) return 0;
+  if (va === null) return -1;
+  if (vb === null) return 1;
+  if (typeof va === 'number' && typeof vb === 'number') return va - vb;
+  if (typeof va === 'boolean' && typeof vb === 'boolean') return Number(va) - Number(vb);
+  return String(va).localeCompare(String(vb));
+}
+
+function matchesFilter(doc: Record<string, unknown>, f: FsWhereFilter): boolean {
+  const actual = doc[f.field];
+  const expected = f.value instanceof Date ? f.value.toISOString() : f.value;
+  switch (f.op) {
+    case 'EQUAL':
+      return actual === expected;
+    case 'NOT_EQUAL':
+      return actual !== expected;
+    case 'LESS_THAN':
+      return compareValues(actual, expected) < 0;
+    case 'LESS_THAN_OR_EQUAL':
+      return compareValues(actual, expected) <= 0;
+    case 'GREATER_THAN':
+      return compareValues(actual, expected) > 0;
+    case 'GREATER_THAN_OR_EQUAL':
+      return compareValues(actual, expected) >= 0;
+    default:
+      return false;
+  }
+}
+
+function applyClientPostProcess<T>(
+  rows: (T & { id: string })[],
+  options: FsQueryOptions,
+  skipFilters = 0
+): (T & { id: string })[] {
+  let result = rows;
+
+  if (options.where && options.where.length > skipFilters) {
+    const remainingFilters = options.where.slice(skipFilters);
+    result = result.filter((row) =>
+      remainingFilters.every((f) => matchesFilter(row as Record<string, unknown>, f))
+    );
+  }
+
+  if (options.orderBy?.length) {
+    result = [...result].sort((a, b) => {
+      for (const ord of options.orderBy!) {
+        const cmp = compareValues(
+          (a as Record<string, unknown>)[ord.field],
+          (b as Record<string, unknown>)[ord.field]
+        );
+        if (cmp !== 0) {
+          return ord.direction === 'DESCENDING' ? -cmp : cmp;
+        }
+      }
+      return 0;
+    });
+  }
+
+  const start = typeof options.offset === 'number' && options.offset > 0 ? options.offset : 0;
+  const end =
+    typeof options.limit === 'number' && options.limit > 0 ? start + options.limit : undefined;
+  result = result.slice(start, end);
+
+  if (options.select?.length) {
+    const allow = new Set(options.select);
+    result = result.map((row) => {
+      const projected: Record<string, unknown> = { id: row.id };
+      for (const key of allow) {
+        if (key in (row as Record<string, unknown>)) {
+          projected[key] = (row as Record<string, unknown>)[key];
+        }
+      }
+      return projected as T & { id: string };
+    });
+  }
+
+  return result;
+}
+
+async function runStructuredQuery<T>(
   collection: string,
-  options: FsQueryOptions = {}
+  options: FsQueryOptions
 ): Promise<(T & { id: string })[]> {
   const structuredQuery: Record<string, unknown> = {
     from: [{ collectionId: collection }],
@@ -266,6 +372,48 @@ export async function fsQuery<T = Record<string, unknown>>(
   return rows.filter((r) => Boolean(r.document)).map((r) => decodeDocument<T>(r.document!));
 }
 
+export async function fsQuery<T = Record<string, unknown>>(
+  collection: string,
+  options: FsQueryOptions = {}
+): Promise<(T & { id: string })[]> {
+  try {
+    return await runStructuredQuery<T>(collection, options);
+  } catch (err) {
+    if (!isMissingIndexError(err)) throw err;
+
+    const fallbackLimit = Math.min(
+      500,
+      Math.max(200, ((options.offset ?? 0) + (options.limit ?? 50)) * 2)
+    );
+
+    // Attempt 1: keep all where filters, drop orderBy/select/offset and sort in JS
+    if (options.where?.length) {
+      try {
+        const raw = await runStructuredQuery<T>(collection, {
+          where: options.where,
+          limit: fallbackLimit,
+        });
+        return applyClientPostProcess(raw, options, options.where.length);
+      } catch (retryErr) {
+        if (!isMissingIndexError(retryErr)) throw retryErr;
+      }
+
+      // Attempt 2: keep only the first where filter (single-field auto-indexed in Firestore)
+      if (options.where.length > 1) {
+        const raw = await runStructuredQuery<T>(collection, {
+          where: [options.where[0]],
+          limit: fallbackLimit,
+        });
+        return applyClientPostProcess(raw, options, 1);
+      }
+    }
+
+    // Attempt 3: plain bounded collection scan
+    const raw = await runStructuredQuery<T>(collection, { limit: fallbackLimit });
+    return applyClientPostProcess(raw, options, 0);
+  }
+}
+
 export async function fsCount(collection: string, whereFilters?: FsWhereFilter[]): Promise<number> {
   const structuredQuery: Record<string, unknown> = {
     from: [{ collectionId: collection }],
@@ -273,21 +421,30 @@ export async function fsCount(collection: string, whereFilters?: FsWhereFilter[]
   const where = buildWhereClause(whereFilters);
   if (where) structuredQuery.where = where;
 
-  const res = await fsFetch(`${BASE_URL}:runAggregationQuery`, {
-    method: 'POST',
-    body: JSON.stringify({
-      structuredAggregationQuery: {
-        structuredQuery,
-        aggregations: [{ alias: 'count', count: {} }],
-      },
-    }),
-  });
-  if (!res.ok) throw new Error(await parseErrorMessage(res));
+  try {
+    const res = await fsFetch(`${BASE_URL}:runAggregationQuery`, {
+      method: 'POST',
+      body: JSON.stringify({
+        structuredAggregationQuery: {
+          structuredQuery,
+          aggregations: [{ alias: 'count', count: {} }],
+        },
+      }),
+    });
+    if (!res.ok) throw new Error(await parseErrorMessage(res));
 
-  const rows = (await res.json()) as {
-    result?: { aggregateFields?: { count?: { integerValue?: string } } };
-  }[];
-  return Number(rows[0]?.result?.aggregateFields?.count?.integerValue ?? 0);
+    const rows = (await res.json()) as {
+      result?: { aggregateFields?: { count?: { integerValue?: string } } };
+    }[];
+    return Number(rows[0]?.result?.aggregateFields?.count?.integerValue ?? 0);
+  } catch (err) {
+    if (!isMissingIndexError(err)) throw err;
+    const rows = await fsQuery(collection, {
+      where: whereFilters,
+      limit: 500,
+    });
+    return rows.length;
+  }
 }
 
 export async function fsIncrementWorkflowStats(
