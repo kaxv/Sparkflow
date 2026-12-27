@@ -1,65 +1,79 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { createClient } from '@/lib/supabase/server';
+import { getRequestUser } from '@/lib/auth';
+import { ensureSeedData } from '@/lib/firebase/bootstrap';
+import { fsCount, fsCreateDoc, fsQuery, fsSetDoc } from '@/lib/firebase/firestore-rest';
 import { generateWebhookId } from '@/lib/crypto';
 import { encryptWorkflowSteps, maskWorkflowSteps } from '@/lib/workflow-secrets';
-import type { ModuleDefinition, WorkflowStep } from '@/lib/types';
+import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
+
+export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const search = req.nextUrl.searchParams.get('q')?.trim() || '';
+  const search = req.nextUrl.searchParams.get('q')?.trim().toLowerCase() || '';
   const status = req.nextUrl.searchParams.get('status') || 'all';
   const page = Math.max(1, Number(req.nextUrl.searchParams.get('page') || 1));
   const limit = Math.min(50, Math.max(1, Number(req.nextUrl.searchParams.get('limit') || 20)));
-  const from = (page - 1) * limit;
-  const to = from + limit - 1;
+  const offset = (page - 1) * limit;
 
-  let query = supabase
-    .from('workflows')
-    .select('*', { count: 'exact' })
-    .eq('user_id', user.id)
-    .order('created_at', { ascending: false })
-    .range(from, to);
+  const filters: { field: string; op: 'EQUAL'; value: string | boolean }[] = [
+    { field: 'user_id', op: 'EQUAL', value: user.userId },
+  ];
+  if (status === 'active') filters.push({ field: 'is_active', op: 'EQUAL', value: true });
+  if (status === 'paused') filters.push({ field: 'is_active', op: 'EQUAL', value: false });
 
-  if (search) query = query.ilike('name', `%${search}%`);
-  if (status === 'active') query = query.eq('is_active', true);
-  if (status === 'paused') query = query.eq('is_active', false);
+  await ensureSeedData();
+  const [modules] = await Promise.all([fsQuery<ModuleDefinition>('module_definitions')]);
 
-  const [{ data: workflows, count, error }, { data: modules }] = await Promise.all([
-    query,
-    supabase.from('module_definitions').select('*'),
-  ]);
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  let items: Workflow[] = [];
+  let total = 0;
 
-  const masked = (workflows ?? []).map((wf) => ({
+  if (search) {
+    // Firestore has no native case-insensitive substring query; filter user-scoped slice
+    const all = await fsQuery<Workflow>('workflows', {
+      where: filters,
+      orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+      limit: 500,
+    });
+    const matched = all.filter((w) => w.name.toLowerCase().includes(search));
+    total = matched.length;
+    items = matched.slice(offset, offset + limit);
+  } else {
+    const [pageRows, count] = await Promise.all([
+      fsQuery<Workflow>('workflows', {
+        where: filters,
+        orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+        offset,
+        limit,
+      }),
+      fsCount('workflows', filters),
+    ]);
+    items = pageRows;
+    total = count;
+  }
+
+  const masked = items.map((wf) => ({
     ...wf,
-    steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], (modules ?? []) as ModuleDefinition[]),
+    steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
   }));
 
-  return NextResponse.json({ items: masked, total: count ?? 0, page, limit });
+  return NextResponse.json({ items: masked, total, page, limit });
 }
 
 export async function POST(req: NextRequest) {
-  const supabase = await createClient();
-  const { data: { user } } = await supabase.auth.getUser();
+  const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-  const { data: profile } = await supabase
-    .from('profiles')
-    .select('max_workflows')
-    .eq('id', user.id)
-    .single();
-
-  if (profile?.max_workflows !== null && profile?.max_workflows !== undefined) {
-    const { count } = await supabase
-      .from('workflows')
-      .select('id', { count: 'exact', head: true })
-      .eq('user_id', user.id);
-    if ((count ?? 0) >= profile.max_workflows) {
+  const limitCap = user.profile.max_workflows;
+  if (limitCap !== null && limitCap !== undefined) {
+    const count = await fsCount('workflows', [
+      { field: 'user_id', op: 'EQUAL', value: user.userId },
+    ]);
+    if (count >= limitCap) {
       return NextResponse.json(
-        { error: `Workflow limit (${profile.max_workflows}) reached. Contact admin.` },
+        { error: `Workflow limit (${limitCap}) reached. Contact admin.` },
         { status: 403 }
       );
     }
@@ -76,31 +90,40 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Workflow name is required.' }, { status: 400 });
   }
 
-  const { data: modules } = await supabase.from('module_definitions').select('*');
-  const encryptedSteps = await encryptWorkflowSteps(
-    body.steps ?? [],
-    (modules ?? []) as ModuleDefinition[]
-  );
+  await ensureSeedData();
+  const modules = await fsQuery<ModuleDefinition>('module_definitions');
+  const encryptedSteps = await encryptWorkflowSteps(body.steps ?? [], modules);
+  const now = new Date().toISOString();
 
-  const { data, error } = await supabase
-    .from('workflows')
-    .insert({
-      user_id: user.id,
-      name: body.name.trim(),
-      webhook_id: generateWebhookId(),
-      is_active: body.is_active ?? true,
-      is_listening_test: body.is_listening_test ?? false,
-      steps: encryptedSteps,
-    })
-    .select()
-    .single();
+  const created = await fsCreateDoc<Workflow>('workflows', {
+    user_id: user.userId,
+    name: body.name.trim(),
+    webhook_id: generateWebhookId(),
+    webhook_secret: null,
+    is_active: body.is_active ?? true,
+    is_listening_test: body.is_listening_test ?? false,
+    last_test_payload: null,
+    last_test_received_at: null,
+    steps: encryptedSteps,
+    total_runs: 0,
+    success_runs: 0,
+    failed_runs: 0,
+    total_bytes_transferred: 0,
+    created_at: now,
+    updated_at: now,
+  });
 
-  if (error) return NextResponse.json({ error: error.message }, { status: 500 });
+  await fsSetDoc(`workflow_test_listeners/${created.id}`, {
+    user_id: user.userId,
+    is_listening_test: created.is_listening_test,
+    last_test_payload: null,
+    last_test_received_at: null,
+  });
 
   return NextResponse.json(
     {
-      ...data,
-      steps: maskWorkflowSteps((data.steps ?? []) as WorkflowStep[], (modules ?? []) as ModuleDefinition[]),
+      ...created,
+      steps: maskWorkflowSteps((created.steps ?? []) as WorkflowStep[], modules),
     },
     { status: 201 }
   );
