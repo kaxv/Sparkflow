@@ -17,7 +17,8 @@ import {
   Video,
   Blocks,
 } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import { doc, onSnapshot } from 'firebase/firestore';
+import { getFirebaseDb } from '@/lib/firebase/client';
 import { flattenPayloadKeys } from '@/lib/template';
 import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
 
@@ -75,27 +76,29 @@ export function WorkflowBuilder({
     setOrigin(window.location.origin);
   }, []);
 
+  // Realtime Firestore listener on secret-free workflow_test_listeners/{workflowId}
   useEffect(() => {
     if (!workflowId || !listening) return;
-    const supabase = createClient();
-    const channel = supabase
-      .channel(`wf-test-${workflowId}`)
-      .on(
-        'postgres_changes',
-        { event: 'UPDATE', schema: 'public', table: 'workflows', filter: `id=eq.${workflowId}` },
-        (payload) => {
-          const updated = payload.new as Workflow;
-          if (updated.last_test_payload) {
-            setTestPayload(updated.last_test_payload);
-            setListening(updated.is_listening_test);
-            setNotice('Test JSON payload received!');
-          }
+    const db = getFirebaseDb();
+    const unsub = onSnapshot(
+      doc(db, 'workflow_test_listeners', workflowId),
+      (snap) => {
+        if (!snap.exists()) return;
+        const data = snap.data() as {
+          last_test_payload?: Record<string, unknown> | null;
+          is_listening_test?: boolean;
+        };
+        if (data.last_test_payload && data.is_listening_test === false) {
+          setTestPayload(data.last_test_payload);
+          setListening(false);
+          setNotice('Test JSON payload received!');
         }
-      )
-      .subscribe();
-    return () => {
-      supabase.removeChannel(channel);
-    };
+      },
+      () => {
+        setNotice('Could not attach live test listener — check Firestore Rules.');
+      }
+    );
+    return () => unsub();
   }, [workflowId, listening]);
 
   const webhookUrl = webhookId && origin ? `${origin}/api/webhook/${webhookId}` : webhookId ? `/api/webhook/${webhookId}` : '';
