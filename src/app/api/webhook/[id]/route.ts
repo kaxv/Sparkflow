@@ -1,5 +1,12 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { createAdminClient } from '@/lib/supabase/admin';
+import { getSystemSettings } from '@/lib/firebase/bootstrap';
+import {
+  fsCreateDoc,
+  fsIncrementWorkflowStats,
+  fsQuery,
+  fsSetDoc,
+  fsUpdateDoc,
+} from '@/lib/firebase/firestore-rest';
 import { decrypt, isEncrypted, safeCompare } from '@/lib/crypto';
 import { getByPath, interpolateTemplate } from '@/lib/template';
 import { assertSafeExternalUrl } from '@/lib/url-guard';
@@ -163,7 +170,6 @@ async function uploadResumableToFacebook(
   body: ReadableStream<Uint8Array>,
   contentLength: number
 ): Promise<{ videoId: string | null; sizeBytes: number }> {
-  // Phase 1: start
   const startForm = new FormData();
   startForm.append('access_token', accessToken);
   startForm.append('upload_phase', 'start');
@@ -194,7 +200,6 @@ async function uploadResumableToFacebook(
 
   const chunkReader = new StreamChunkReader(body);
   try {
-    // Phase 2: transfer chunks sequentially
     while (currentStart < contentLength) {
       const requested = Math.max(0, currentEnd - currentStart);
       if (requested === 0) break;
@@ -247,7 +252,6 @@ async function uploadResumableToFacebook(
     await chunkReader.close();
   }
 
-  // Phase 3: finish
   const finishForm = new FormData();
   finishForm.append('access_token', accessToken);
   finishForm.append('upload_phase', 'finish');
@@ -276,19 +280,17 @@ export async function POST(
 ) {
   const startedAt = Date.now();
   const { id: webhookId } = await context.params;
-  const admin = createAdminClient();
 
-  const { data: wfData, error: wfErr } = await admin
-    .from('workflows')
-    .select('*')
-    .eq('webhook_id', webhookId)
-    .single();
+  const matches = await fsQuery<Workflow>('workflows', {
+    where: [{ field: 'webhook_id', op: 'EQUAL', value: webhookId }],
+    limit: 1,
+  });
 
-  if (wfErr || !wfData) {
+  if (matches.length === 0) {
     return NextResponse.json({ ok: false, error: 'Webhook endpoint not found.' }, { status: 404 });
   }
 
-  const workflow = wfData as Workflow & { webhook_secret?: string | null };
+  const workflow = matches[0];
 
   if (workflow.webhook_secret && isEncrypted(workflow.webhook_secret)) {
     const provided = req.headers.get('x-webhook-secret') || '';
@@ -307,14 +309,21 @@ export async function POST(
   }
 
   if (workflow.is_listening_test) {
-    await admin
-      .from('workflows')
-      .update({
+    const now = new Date().toISOString();
+    await Promise.all([
+      fsUpdateDoc(`workflows/${workflow.id}`, {
         last_test_payload: payload,
-        last_test_received_at: new Date().toISOString(),
+        last_test_received_at: now,
         is_listening_test: false,
-      })
-      .eq('id', workflow.id);
+        updated_at: now,
+      }),
+      fsSetDoc(`workflow_test_listeners/${workflow.id}`, {
+        user_id: workflow.user_id,
+        last_test_payload: payload,
+        last_test_received_at: now,
+        is_listening_test: false,
+      }),
+    ]);
 
     return NextResponse.json({
       ok: true,
@@ -325,27 +334,30 @@ export async function POST(
   }
 
   if (!workflow.is_active) {
-    await admin.from('execution_logs').insert({
+    await fsCreateDoc('execution_logs', {
       workflow_id: workflow.id,
       user_id: workflow.user_id,
       workflow_name: workflow.name,
       status: 'skipped',
       file_size_bytes: 0,
       error_message: 'Workflow is paused.',
+      fb_video_id: null,
       duration_ms: Date.now() - startedAt,
+      metadata: {},
+      created_at: new Date().toISOString(),
     });
     return NextResponse.json({ ok: false, skipped: true, reason: 'Workflow is paused.' }, { status: 200 });
   }
 
-  const [{ data: settings }, { data: moduleRows }] = await Promise.all([
-    admin.from('system_settings').select('max_file_size_mb').eq('id', 1).single(),
-    admin.from('module_definitions').select('*').eq('is_active', true),
+  const [settings, moduleRows] = await Promise.all([
+    getSystemSettings(),
+    fsQuery<ModuleDefinition>('module_definitions', {
+      where: [{ field: 'is_active', op: 'EQUAL', value: true }],
+    }),
   ]);
 
-  const maxBytes = ((settings?.max_file_size_mb as number | undefined) ?? 100) * 1024 * 1024;
-  const moduleMap = new Map<string, ModuleDefinition>(
-    ((moduleRows ?? []) as ModuleDefinition[]).map((m) => [m.slug, m])
-  );
+  const maxBytes = (settings.max_file_size_mb ?? 100) * 1024 * 1024;
+  const moduleMap = new Map<string, ModuleDefinition>(moduleRows.map((m) => [m.slug, m]));
 
   let pendingDownload: {
     res: Response;
@@ -391,7 +403,6 @@ export async function POST(
           step.config?.content_type ||
           'video/mp4';
 
-        // Close any previous unused stream
         if (pendingDownload?.res.body && !pendingDownload.res.bodyUsed) {
           await pendingDownload.res.body.cancel().catch(() => {});
         }
@@ -498,21 +509,19 @@ export async function POST(
 
     const durationMs = Date.now() - startedAt;
     await Promise.all([
-      admin.from('execution_logs').insert({
+      fsCreateDoc('execution_logs', {
         workflow_id: workflow.id,
         user_id: workflow.user_id,
         workflow_name: workflow.name,
         status: 'success',
         file_size_bytes: fileSizeBytes,
+        error_message: null,
         fb_video_id: fbVideoId,
         duration_ms: durationMs,
-        metadata: { triggered_keys: Object.keys(payload), runtime: 'cloudflare-workers' },
+        metadata: { triggered_keys: Object.keys(payload), runtime: 'cloudflare-workers-firebase' },
+        created_at: new Date().toISOString(),
       }),
-      admin.rpc('increment_workflow_stats', {
-        p_workflow_id: workflow.id,
-        p_is_success: true,
-        p_bytes: fileSizeBytes,
-      }),
+      fsIncrementWorkflowStats(workflow.id, true, fileSizeBytes),
     ]);
 
     return NextResponse.json({
@@ -527,20 +536,19 @@ export async function POST(
     const durationMs = Date.now() - startedAt;
 
     await Promise.all([
-      admin.from('execution_logs').insert({
+      fsCreateDoc('execution_logs', {
         workflow_id: workflow.id,
         user_id: workflow.user_id,
         workflow_name: workflow.name,
         status: 'failed',
         file_size_bytes: fileSizeBytes,
         error_message: message.slice(0, 1000),
+        fb_video_id: null,
         duration_ms: durationMs,
+        metadata: {},
+        created_at: new Date().toISOString(),
       }),
-      admin.rpc('increment_workflow_stats', {
-        p_workflow_id: workflow.id,
-        p_is_success: false,
-        p_bytes: 0,
-      }),
+      fsIncrementWorkflowStats(workflow.id, false, 0),
     ]);
 
     return NextResponse.json({ ok: false, status: 'failed', error: message }, { status: 500 });
@@ -554,7 +562,7 @@ export async function POST(
 export async function GET() {
   return NextResponse.json({
     ok: true,
-    runtime: 'cloudflare-workers',
+    runtime: 'cloudflare-workers-firebase',
     message: 'Send a POST request with JSON payload to trigger this webhook.',
   });
 }
