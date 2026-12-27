@@ -1,15 +1,14 @@
 import { requireUser } from '@/lib/auth';
-import { createClient } from '@/lib/supabase/server';
+import { fsQuery } from '@/lib/firebase/firestore-rest';
+import type { ExecutionLog } from '@/lib/types';
 
 export default async function LogsPage() {
   const { userId } = await requireUser();
-  const supabase = await createClient();
-  const { data: logs } = await supabase
-    .from('execution_logs')
-    .select('*')
-    .eq('user_id', userId)
-    .order('created_at', { ascending: false })
-    .limit(100);
+  const logs = await fsQuery<ExecutionLog>('execution_logs', {
+    where: [{ field: 'user_id', op: 'EQUAL', value: userId }],
+    orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+    limit: 100,
+  });
 
   return (
     <div className="space-y-4">
@@ -27,7 +26,7 @@ export default async function LogsPage() {
             </tr>
           </thead>
           <tbody className="divide-y dark:divide-slate-800">
-            {(logs ?? []).map((l) => (
+            {logs.map((l) => (
               <tr key={l.id}>
                 <td className="px-4 py-3 font-medium">{l.workflow_name}</td>
                 <td className="px-4 py-3 text-xs text-slate-500">{new Date(l.created_at).toLocaleString()}</td>
