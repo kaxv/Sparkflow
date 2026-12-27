@@ -1,8 +1,15 @@
 'use client';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Zap } from 'lucide-react';
-import { createClient } from '@/lib/supabase/client';
+import {
+  createUserWithEmailAndPassword,
+  deleteUser,
+  signInWithEmailAndPassword,
+  signOut,
+  updateProfile,
+} from 'firebase/auth';
+import { getFirebaseAuth } from '@/lib/firebase/client';
 
 export default function LoginPage() {
   const router = useRouter();
@@ -10,34 +17,95 @@ export default function LoginPage() {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [fullName, setFullName] = useState('');
+  const [allowSignups, setAllowSignups] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [info, setInfo] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    fetch('/api/auth/config')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: { allow_public_signups?: boolean } | null) => {
+        if (d && typeof d.allow_public_signups === 'boolean') {
+          setAllowSignups(d.allow_public_signups);
+        }
+      })
+      .catch(() => {});
+
+    // Silently restore session cookie if Firebase persisted user exists after >1h idle
+    const auth = getFirebaseAuth();
+    const unsub = auth.onAuthStateChanged(async (user) => {
+      if (user) {
+        try {
+          const idToken = await user.getIdToken(true);
+          const res = await fetch('/api/auth/session', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ idToken }),
+          });
+          if (res.ok) {
+            router.replace('/dashboard');
+            router.refresh();
+          }
+        } catch {
+          // ignore
+        }
+      }
+    });
+    return () => unsub();
+  }, [router]);
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
     setError(null);
-    setInfo(null);
-    const supabase = createClient();
+    const auth = getFirebaseAuth();
 
-    if (mode === 'login') {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
-      if (error) setError(error.message);
-      else {
-        router.push('/dashboard');
-        router.refresh();
+    try {
+      if (mode === 'login') {
+        const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
+        const idToken = await cred.user.getIdToken(true);
+        const res = await fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          await signOut(auth).catch(() => {});
+          throw new Error(data.error || 'Could not establish session.');
+        }
+      } else {
+        if (!allowSignups) {
+          throw new Error('Public signups are currently disabled by the administrator.');
+        }
+        const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
+        if (fullName.trim()) {
+          await updateProfile(cred.user, { displayName: fullName.trim() }).catch(() => {});
+        }
+        const idToken = await cred.user.getIdToken(true);
+        const res = await fetch('/api/auth/session', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ idToken, fullName: fullName.trim() }),
+        });
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (!res.ok) {
+          if (res.status === 403) {
+            await deleteUser(cred.user).catch(() => {});
+          }
+          await signOut(auth).catch(() => {});
+          throw new Error(data.error || 'Signup blocked by server.');
+        }
       }
-    } else {
-      const { error } = await supabase.auth.signUp({
-        email,
-        password,
-        options: { data: { full_name: fullName } },
-      });
-      if (error) setError(error.message);
-      else setInfo('Account created! Check your email if verification is enabled, or sign in now.');
+
+      router.push('/dashboard');
+      router.refresh();
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Authentication failed.';
+      setError(msg.replace('Firebase: ', ''));
+    } finally {
+      setLoading(false);
     }
-    setLoading(false);
   }
 
   return (
@@ -82,7 +150,6 @@ export default function LoginPage() {
             className="w-full rounded-lg border px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
           {error && <p className="rounded bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p>}
-          {info && <p className="rounded bg-emerald-500/10 p-2.5 text-xs text-emerald-500">{info}</p>}
           <button
             disabled={loading}
             className="w-full rounded-lg bg-indigo-600 py-2.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
@@ -91,12 +158,17 @@ export default function LoginPage() {
           </button>
         </form>
 
-        <button
-          onClick={() => setMode(mode === 'login' ? 'signup' : 'login')}
-          className="mt-4 w-full text-center text-xs text-indigo-600 hover:underline dark:text-indigo-400"
-        >
-          {mode === 'login' ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
-        </button>
+        {(allowSignups || mode === 'signup') && (
+          <button
+            onClick={() => {
+              setError(null);
+              setMode(mode === 'login' ? 'signup' : 'login');
+            }}
+            className="mt-4 w-full text-center text-xs text-indigo-600 hover:underline dark:text-indigo-400"
+          >
+            {mode === 'login' ? "Don't have an account? Sign up" : 'Already have an account? Sign in'}
+          </button>
+        )}
       </div>
     </div>
   );
