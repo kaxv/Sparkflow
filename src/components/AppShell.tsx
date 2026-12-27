@@ -21,8 +21,6 @@ import {
   Moon,
   Zap,
 } from 'lucide-react';
-import { signOut } from 'firebase/auth';
-import { getFirebaseAuth } from '@/lib/firebase/client';
 import { AuthSessionSync } from './AuthSessionSync';
 import { useTheme } from './ThemeProvider';
 import type { Profile } from '@/lib/types';
@@ -52,14 +50,24 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
   const [open, setOpen] = useState(false);
 
   async function handleLogout() {
-    await signOut(getFirebaseAuth()).catch(() => {});
+    try {
+      const [{ signOut }, { getFirebaseAuth }] = await Promise.all([
+        import('firebase/auth'),
+        import('@/lib/firebase/client'),
+      ]);
+      await signOut(getFirebaseAuth()).catch(() => {});
+    } catch {
+      // continue clearing cookie even if client SDK fails to load
+    }
     await fetch('/api/auth/session', { method: 'DELETE' }).catch(() => {});
     router.push('/login');
     router.refresh();
   }
 
   const navLinkClass = (href: string) => {
-    const active = pathname === href || (href !== '/admin' && href !== '/dashboard' && pathname.startsWith(`${href}/`));
+    const active =
+      pathname === href ||
+      (href !== '/admin' && href !== '/dashboard' && pathname.startsWith(`${href}/`));
     return `flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition ${
       active
         ? 'bg-indigo-600 text-white shadow-sm'
@@ -100,7 +108,12 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
               Workspace
             </p>
             {USER_MENUS.map(({ href, label, icon: Icon }) => (
-              <Link key={href} href={href} onClick={() => setOpen(false)} className={navLinkClass(href)}>
+              <Link
+                key={href}
+                href={href}
+                onClick={() => setOpen(false)}
+                className={navLinkClass(href)}
+              >
                 <Icon className="h-4 w-4" />
                 {label}
               </Link>
@@ -113,7 +126,12 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
                 Admin Control
               </p>
               {ADMIN_MENUS.map(({ href, label, icon: Icon }) => (
-                <Link key={href} href={href} onClick={() => setOpen(false)} className={navLinkClass(href)}>
+                <Link
+                  key={href}
+                  href={href}
+                  onClick={() => setOpen(false)}
+                  className={navLinkClass(href)}
+                >
                   <Icon className="h-4 w-4" />
                   {label}
                 </Link>
@@ -127,11 +145,13 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
             <p className="truncate text-sm font-medium">{profile.full_name || profile.email}</p>
             <div className="mt-1 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span className="truncate">{profile.email}</span>
-              <span className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
-                profile.role === 'admin'
-                  ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
-                  : 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-400'
-              }`}>
+              <span
+                className={`ml-2 rounded px-1.5 py-0.5 text-[10px] font-semibold uppercase ${
+                  profile.role === 'admin'
+                    ? 'bg-amber-500/20 text-amber-600 dark:text-amber-400'
+                    : 'bg-indigo-500/20 text-indigo-600 dark:text-indigo-400'
+                }`}
+              >
                 {profile.role}
               </span>
             </div>
@@ -158,11 +178,17 @@ export function AppShell({ profile, children }: { profile: Profile; children: Re
 
       <div className="flex flex-1 flex-col min-w-0">
         <header className="flex h-16 items-center justify-between border-b border-slate-200 bg-white px-4 dark:border-slate-800 dark:bg-slate-900 lg:hidden">
-          <button onClick={() => setOpen(true)} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <button
+            onClick={() => setOpen(true)}
+            className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
             <Menu className="h-5 w-5" />
           </button>
           <span className="font-bold text-sm">Sparkflow</span>
-          <button onClick={toggle} className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800">
+          <button
+            onClick={toggle}
+            className="rounded-lg p-2 hover:bg-slate-100 dark:hover:bg-slate-800"
+          >
             {dark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
           </button>
         </header>
