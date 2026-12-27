@@ -1,14 +1,13 @@
 import { requireAdmin } from '@/lib/auth';
-import { createClient } from '@/lib/supabase/server';
+import { fsQuery } from '@/lib/firebase/firestore-rest';
+import type { ExecutionLog } from '@/lib/types';
 
 export default async function AdminGlobalLogsPage() {
   await requireAdmin();
-  const supabase = await createClient();
-  const { data: logs } = await supabase
-    .from('execution_logs')
-    .select('*')
-    .order('created_at', { ascending: false })
-    .limit(100);
+  const logs = await fsQuery<ExecutionLog>('execution_logs', {
+    orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+    limit: 100,
+  });
 
   return (
     <div className="space-y-4">
@@ -25,7 +24,7 @@ export default async function AdminGlobalLogsPage() {
             </tr>
           </thead>
           <tbody className="divide-y dark:divide-slate-800">
-            {(logs ?? []).map((l) => (
+            {logs.map((l) => (
               <tr key={l.id}>
                 <td className="px-4 py-3 font-medium">{l.workflow_name}</td>
                 <td className="px-4 py-3 font-mono text-xs text-slate-400">{String(l.user_id).slice(0, 8)}…</td>
