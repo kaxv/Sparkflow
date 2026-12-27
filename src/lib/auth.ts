@@ -1,3 +1,4 @@
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { SESSION_COOKIE_NAME } from './firebase/config';
@@ -5,25 +6,29 @@ import { fsGetDoc } from './firebase/firestore-rest';
 import { verifyFirebaseIdToken } from './firebase/server-auth';
 import type { Profile } from './types';
 
-export async function getRequestUser(): Promise<{ userId: string; email: string; profile: Profile } | null> {
-  const cookieStore = await cookies();
-  const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) return null;
+export const getRequestUser = cache(
+  async (): Promise<{ userId: string; email: string; profile: Profile } | null> => {
+    const cookieStore = await cookies();
+    const token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
+    if (!token) return null;
 
-  const decoded = await verifyFirebaseIdToken(token);
-  if (!decoded) return null;
+    const decoded = await verifyFirebaseIdToken(token);
+    if (!decoded) return null;
 
-  const profile = await fsGetDoc<Profile>(`profiles/${decoded.uid}`);
-  if (!profile) return null;
+    const profile = await fsGetDoc<Profile>(`profiles/${decoded.uid}`);
+    if (!profile) return null;
 
-  return { userId: decoded.uid, email: decoded.email, profile };
-}
+    return { userId: decoded.uid, email: decoded.email, profile };
+  }
+);
 
-export async function getSessionProfile(): Promise<{ userId: string; profile: Profile } | null> {
-  const user = await getRequestUser();
-  if (!user) return null;
-  return { userId: user.userId, profile: user.profile };
-}
+export const getSessionProfile = cache(
+  async (): Promise<{ userId: string; profile: Profile } | null> => {
+    const user = await getRequestUser();
+    if (!user) return null;
+    return { userId: user.userId, profile: user.profile };
+  }
+);
 
 export async function requireUser() {
   const session = await getSessionProfile();
