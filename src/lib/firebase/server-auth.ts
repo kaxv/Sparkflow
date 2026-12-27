@@ -16,6 +16,12 @@ export interface VerifiedFirebaseUser {
   exp: number;
 }
 
+export interface ServiceAccountCredentials {
+  clientEmail: string;
+  privateKey: string;
+  projectId?: string;
+}
+
 interface JwkEntry extends JsonWebKey {
   kid?: string;
 }
@@ -144,6 +150,67 @@ export async function verifyFirebaseIdToken(idToken: string): Promise<VerifiedFi
   }
 }
 
+export function getServiceAccountCredentials(): ServiceAccountCredentials {
+  const rawJson = process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim();
+  if (rawJson) {
+    let candidate = rawJson;
+    if (
+      (candidate.startsWith("'") && candidate.endsWith("'")) ||
+      (candidate.startsWith('"') && candidate.endsWith('"'))
+    ) {
+      const inner = candidate.slice(1, -1).trim();
+      if (inner.startsWith('{') && inner.endsWith('}')) {
+        candidate = inner;
+      }
+    }
+
+    let parsed: {
+      type?: string;
+      project_id?: string;
+      client_email?: string;
+      private_key?: string;
+    };
+    try {
+      parsed = JSON.parse(candidate);
+    } catch {
+      throw new Error(
+        'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON. Copy the entire downloaded Firebase Service Account .json file as-is without editing.'
+      );
+    }
+
+    if (parsed.type && parsed.type !== 'service_account') {
+      throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON must be a Firebase service_account key file.');
+    }
+    if (!parsed.client_email || !parsed.private_key) {
+      throw new Error(
+        'FIREBASE_SERVICE_ACCOUNT_JSON is missing client_email or private_key.'
+      );
+    }
+    if (parsed.project_id && parsed.project_id !== FIREBASE_PROJECT_ID) {
+      throw new Error(
+        `FIREBASE_SERVICE_ACCOUNT_JSON project_id (${parsed.project_id}) does not match configured project (${FIREBASE_PROJECT_ID}).`
+      );
+    }
+
+    return {
+      clientEmail: parsed.client_email,
+      privateKey: parsed.private_key,
+      projectId: parsed.project_id,
+    };
+  }
+
+  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
+  const privateKey = process.env.FIREBASE_PRIVATE_KEY;
+
+  if (!clientEmail || !privateKey) {
+    throw new Error(
+      'Missing Firebase server credentials. Add FIREBASE_SERVICE_ACCOUNT_JSON in Cloudflare Variables and Secrets (or set FIREBASE_CLIENT_EMAIL and FIREBASE_PRIVATE_KEY).'
+    );
+  }
+
+  return { clientEmail, privateKey };
+}
+
 function pemToDerBytes(rawPem: string): Uint8Array {
   const normalized = rawPem.replace(/\\n/g, '\n').replace(/^"|"$/g, '');
   const body = normalized
@@ -159,14 +226,7 @@ function pemToDerBytes(rawPem: string): Uint8Array {
 }
 
 export async function getFirestoreAccessToken(): Promise<string> {
-  const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-  const privateKeyPem = process.env.FIREBASE_PRIVATE_KEY;
-
-  if (!clientEmail || !privateKeyPem) {
-    throw new Error(
-      'Missing FIREBASE_CLIENT_EMAIL or FIREBASE_PRIVATE_KEY secrets. Add your Firebase Service Account credentials in .dev.vars / Wrangler secrets.'
-    );
-  }
+  const { clientEmail, privateKey: privateKeyPem } = getServiceAccountCredentials();
 
   if (
     oauthCache &&
