@@ -6,13 +6,20 @@
 # testing
 /coverage
 
-# next.js & cloudflare opennext
+# next.js, cloudflare opennext & firebase
 /.next/
 /.open-next/
 /.wrangler/
+/.firebase/
 /out/
 /build
 cloudflare-env.d.ts
+firebase-debug.log
+firestore-debug.log
+
+# service account keys (NEVER commit!)
+*firebase-adminsdk*.json
+service-account*.json
 
 # misc
 .DS_Store
