@@ -1,15 +1,29 @@
-import { requireAdmin } from '@/lib/auth';
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsQuery } from '@/lib/firebase/firestore-rest';
 import { AdminModulesClient } from '@/components/AdminModulesClient';
+import { PageErrorBanner } from '@/components/PageErrorBanner';
 import type { ModuleDefinition } from '@/lib/types';
 
-export default async function AdminModulesPage() {
-  await requireAdmin();
-  await ensureSeedData();
-  const modules = await fsQuery<ModuleDefinition>('module_definitions', {
-    orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
-  });
+export const dynamic = 'force-dynamic';
 
-  return <AdminModulesClient initialModules={modules} />;
+export default async function AdminModulesPage() {
+  let modules: ModuleDefinition[] = [];
+  let loadError: string | null = null;
+
+  try {
+    await ensureSeedData();
+    modules = await fsQuery<ModuleDefinition>('module_definitions', {
+      orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
+    });
+  } catch (err) {
+    console.error('[admin/modules] load error:', err);
+    loadError = err instanceof Error ? err.message : String(err);
+  }
+
+  return (
+    <div className="space-y-4">
+      {loadError && <PageErrorBanner title="Could not load modules" message={loadError} />}
+      <AdminModulesClient initialModules={modules} />
+    </div>
+  );
 }
