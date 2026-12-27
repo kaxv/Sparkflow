@@ -1,0 +1,55 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/profiles/$(request.auth.uid))
+        && get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    // All writes happen strictly on the server via verified Service Account REST API.
+    // Direct client writes are completely disabled.
+
+    match /profiles/{uid} {
+      allow read: if isSignedIn() && (request.auth.uid == uid || isAdmin());
+      allow write: if false;
+    }
+
+    // Server-only collections (encrypted secrets & admin settings never exposed directly to browsers)
+    match /system_settings/{docId} {
+      allow read, write: if false;
+    }
+
+    match /module_definitions/{slug} {
+      allow read, write: if false;
+    }
+
+    match /credentials/{credId} {
+      allow read, write: if false;
+    }
+
+    match /workflows/{workflowId} {
+      allow read, write: if false;
+    }
+
+    // Realtime test payload listener mirror (contains NO encrypted secrets)
+    match /workflow_test_listeners/{workflowId} {
+      allow read: if isSignedIn() && resource.data.user_id == request.auth.uid;
+      allow write: if false;
+    }
+
+    // Realtime execution logs (Dashboard live updates)
+    match /execution_logs/{logId} {
+      allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
