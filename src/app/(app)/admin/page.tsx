@@ -1,22 +1,23 @@
 import Link from 'next/link';
 import { requireAdmin } from '@/lib/auth';
-import { createClient } from '@/lib/supabase/server';
+import { ensureSeedData } from '@/lib/firebase/bootstrap';
+import { fsCount } from '@/lib/firebase/firestore-rest';
 
 export default async function AdminOverviewPage() {
   await requireAdmin();
-  const supabase = await createClient();
-  const [{ count: users }, { count: workflows }, { count: modules }, { count: logs }] = await Promise.all([
-    supabase.from('profiles').select('id', { count: 'exact', head: true }),
-    supabase.from('workflows').select('id', { count: 'exact', head: true }),
-    supabase.from('module_definitions').select('id', { count: 'exact', head: true }),
-    supabase.from('execution_logs').select('id', { count: 'exact', head: true }),
+  await ensureSeedData();
+  const [users, workflows, modules, logs] = await Promise.all([
+    fsCount('profiles'),
+    fsCount('workflows'),
+    fsCount('module_definitions'),
+    fsCount('execution_logs'),
   ]);
 
   const cards = [
-    { label: 'Total Users', value: users ?? 0, href: '/admin/users' },
-    { label: 'Total Workflows', value: workflows ?? 0, href: '/admin/logs' },
-    { label: 'Registered Modules', value: modules ?? 0, href: '/admin/modules' },
-    { label: 'Total Executions', value: logs ?? 0, href: '/admin/logs' },
+    { label: 'Total Users', value: users, href: '/admin/users' },
+    { label: 'Total Workflows', value: workflows, href: '/admin/logs' },
+    { label: 'Registered Modules', value: modules, href: '/admin/modules' },
+    { label: 'Total Executions', value: logs, href: '/admin/logs' },
   ];
 
   return (
