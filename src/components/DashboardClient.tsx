@@ -10,15 +10,6 @@ import {
   Copy,
   Check,
 } from 'lucide-react';
-import {
-  collection,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  where,
-} from 'firebase/firestore';
-import { getFirebaseDb } from '@/lib/firebase/client';
 import type { ExecutionLog, Workflow } from '@/lib/types';
 
 function formatMB(bytes: number) {
@@ -51,56 +42,78 @@ export function DashboardClient({
   const [liveWarning, setLiveWarning] = useState<string | null>(null);
 
   useEffect(() => {
-    const db = getFirebaseDb();
-    const logsQuery = query(
-      collection(db, 'execution_logs'),
-      where('user_id', '==', userId),
-      orderBy('created_at', 'desc'),
-      limit(25)
-    );
-
+    let active = true;
+    let unsub: (() => void) | undefined;
     const seenIds = new Set(initialLogs.map((l) => l.id));
     let isInitial = true;
 
-    const unsub = onSnapshot(
-      logsQuery,
-      (snapshot) => {
-        setLiveWarning(null);
-        const rows = snapshot.docs.map((docSnap) => ({
-          id: docSnap.id,
-          ...(docSnap.data() as Omit<ExecutionLog, 'id'>),
-        }));
-        setLogs(rows);
+    void (async () => {
+      try {
+        const [{ collection, limit, onSnapshot, orderBy, query, where }, { getFirebaseDb }] =
+          await Promise.all([
+            import('firebase/firestore'),
+            import('@/lib/firebase/client'),
+          ]);
+        if (!active) return;
 
-        if (isInitial) {
-          for (const docSnap of snapshot.docs) seenIds.add(docSnap.id);
-          isInitial = false;
-          return;
-        }
-
-        for (const change of snapshot.docChanges()) {
-          if (change.type === 'added' && !seenIds.has(change.doc.id)) {
-            seenIds.add(change.doc.id);
-            const row = change.doc.data() as ExecutionLog;
-            if (row.status === 'success') {
-              setSuccessCount((c) => c + 1);
-              setTotalBytes((b) => b + Number(row.file_size_bytes || 0));
-            } else if (row.status === 'failed') {
-              setFailedCount((c) => c + 1);
-            }
-          }
-        }
-      },
-      (err) => {
-        setLiveWarning(
-          err.message.includes('index')
-            ? 'Deploy firebase/firestore.indexes.json for live Firestore log updates.'
-            : 'Realtime listener paused — refresh page or check Firestore Rules.'
+        const db = getFirebaseDb();
+        const logsQuery = query(
+          collection(db, 'execution_logs'),
+          where('user_id', '==', userId),
+          orderBy('created_at', 'desc'),
+          limit(25)
         );
-      }
-    );
 
-    return () => unsub();
+        unsub = onSnapshot(
+          logsQuery,
+          (snapshot) => {
+            if (!active) return;
+            setLiveWarning(null);
+            const rows = snapshot.docs.map((docSnap) => ({
+              id: docSnap.id,
+              ...(docSnap.data() as Omit<ExecutionLog, 'id'>),
+            }));
+            setLogs(rows);
+
+            if (isInitial) {
+              for (const docSnap of snapshot.docs) seenIds.add(docSnap.id);
+              isInitial = false;
+              return;
+            }
+
+            for (const change of snapshot.docChanges()) {
+              if (change.type === 'added' && !seenIds.has(change.doc.id)) {
+                seenIds.add(change.doc.id);
+                const row = change.doc.data() as ExecutionLog;
+                if (row.status === 'success') {
+                  setSuccessCount((c) => c + 1);
+                  setTotalBytes((b) => b + Number(row.file_size_bytes || 0));
+                } else if (row.status === 'failed') {
+                  setFailedCount((c) => c + 1);
+                }
+              }
+            }
+          },
+          (err) => {
+            if (!active) return;
+            setLiveWarning(
+              err.message.includes('index')
+                ? 'Firebase Console mein execution_logs composite index (user_id ASC, created_at DESC) add karein live updates ke liye.'
+                : 'Realtime listener paused — refresh page or check Firestore Rules.'
+            );
+          }
+        );
+      } catch {
+        if (active) {
+          setLiveWarning('Realtime listener paused — refresh page to see latest logs.');
+        }
+      }
+    })();
+
+    return () => {
+      active = false;
+      unsub?.();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userId]);
 
