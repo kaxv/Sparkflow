@@ -1,14 +1,14 @@
-import { createClient } from '@/lib/supabase/server';
+import { ensureSeedData } from '@/lib/firebase/bootstrap';
+import { fsQuery } from '@/lib/firebase/firestore-rest';
 import { WorkflowBuilder } from '@/components/WorkflowBuilder';
 import type { ModuleDefinition } from '@/lib/types';
 
 export default async function NewWorkflowPage() {
-  const supabase = await createClient();
-  const { data: modules } = await supabase
-    .from('module_definitions')
-    .select('*')
-    .eq('is_active', true)
-    .order('sort_order', { ascending: true });
+  await ensureSeedData();
+  const modules = await fsQuery<ModuleDefinition>('module_definitions', {
+    where: [{ field: 'is_active', op: 'EQUAL', value: true }],
+    orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
+  });
 
-  return <WorkflowBuilder modules={(modules ?? []) as ModuleDefinition[]} />;
+  return <WorkflowBuilder modules={modules} />;
 }
