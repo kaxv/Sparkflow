@@ -182,9 +182,7 @@ export function getServiceAccountCredentials(): ServiceAccountCredentials {
       throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON must be a Firebase service_account key file.');
     }
     if (!parsed.client_email || !parsed.private_key) {
-      throw new Error(
-        'FIREBASE_SERVICE_ACCOUNT_JSON is missing client_email or private_key.'
-      );
+      throw new Error('FIREBASE_SERVICE_ACCOUNT_JSON is missing client_email or private_key.');
     }
     if (parsed.project_id && parsed.project_id !== FIREBASE_PROJECT_ID) {
       throw new Error(
