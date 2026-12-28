@@ -1,12 +1,12 @@
 'use client';
-import { createContext, useContext, useEffect, useState } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 
 const ThemeCtx = createContext<{ dark: boolean; toggle: () => void }>({
   dark: true,
   toggle: () => {},
 });
 
-export function ThemeProvider({ children }: { children: React.ReactNode }) {
+export function ThemeProvider({ children }: { children: ReactNode }) {
   const [dark, setDark] = useState(true);
 
   useEffect(() => {
