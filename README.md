@@ -1,62 +1,32 @@
-# Sparkflow (Firebase + Cloudflare Workers Edition)
+# Sparkflow v3.0 — Codeless Workflow Automation (Firebase + Cloudflare Workers)
 
-Full-stack, secure workflow automation web application (similar to Make.com) built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, **Firebase (Authentication + Cloud Firestore)**, and **Cloudflare Workers** (`@opennextjs/cloudflare`).
+Complete Make.com & n8n-style visual workflow automation platform built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, **Firebase (Auth + Cloud Firestore)**, and **Cloudflare Workers** (`@opennextjs/cloudflare`).
 
-## Why Zero `firebase-admin`?
-Standard `firebase-admin` relies on Node-only gRPC/HTTP2/crypto packages that fail or bloat bundles on Cloudflare Workers. Sparkflow uses:
-- **Client SDK (`firebase` v11)** in the browser for Email/Password Auth and realtime Cloud Firestore `onSnapshot` listeners (`execution_logs` + `workflow_test_listeners`).
-- **Pure Web Crypto RS256** (`src/lib/firebase/server-auth.ts`) to verify Firebase ID tokens against Google's public JWKs and mint short-lived OAuth2 tokens from your Service Account (`PKCS#8`).
-- **Cloud Firestore REST API v1** (`src/lib/firebase/firestore-rest.ts`) with atomic `updateTransforms` stats increments — zero `node:*` imports, runs natively on Cloudflare Workers and Node.js 20+.
-- **AES-256-GCM Credential Encryption** (`src/lib/crypto.ts`) via Web Crypto `crypto.subtle` for Facebook Page Access Tokens and any Admin-defined secret module field.
-- **Cloudflare-safe SSRF Guard** (`src/lib/url-guard.ts`) + **Web Streams Meta Graph API v21.0 Video Uploader** (direct `FormData` <= 15 MB, 4 MB resumable chunks > 15 MB, zero `/tmp` writes).
+## Key Capabilities in v3.0
+- **Blank Canvas Builder**: Starts empty (no default pre-loaded modules). First ask for **Automation Name**, then pick any module from a compact searchable picker. Click **`+`** to chain unlimited modules!
+- **100% Custom Dropdowns**: Zero native browser `<select>` elements anywhere — uses custom accessible `CustomSelect` menus throughout.
+- **28 Pre-Built Make.com & n8n Modules** (auto-seeded on first request):
+  - **Triggers**: Webhook Trigger (6 types: Custom JSON, Form Data/Multipart, Query Params/GET, Raw Body, Signed Secret, Mailhook), Schedule Trigger, Email/Mailhook Trigger.
+  - **HTTP & File Download**: HTTP Request (GET/POST/PUT/PATCH/DELETE + headers/auth/body), HTTP File Downloader with **auto file-extension & type detection** via magic bytes + headers + URL (`.mp4` → Video, `.mp3`/`.wav` → Audio/Song, `.pdf` → PDF Document, `.jpg`/`.png` → Image, `.zip` → Archive).
+  - **Flow Control & Codeless Joining**: **Router** (unlimited parallel branches with conditional filters & fallback!), **Switch**, **Filter**, **Split / Iterator**, **Aggregator**, **Set Variable / Transformer**, **Delay**.
+  - **Telegram Suite**: Send Message, Send Video, Send Photo, Send Audio/Song, Send Document/PDF, **Smart Auto-Send (by detected file type)**, Send Media Group.
+  - **Social Media**: Facebook Pages Video Uploader (Graph API v21.0 + 4 MB resumable chunks), Facebook Text/Photo Post, Instagram Reels/Media Publisher, Pinterest Pin Creator, X Post Creator, Discord Webhook, Slack Webhook, YouTube Video Init.
+  - **Email, AI & Productivity**: Email Sender (Resend / Brevo / Webhook), OpenAI-Compatible AI Node (OpenAI/Groq/Workers AI/DeepSeek), Google Sheets Append Row, Notion Page Creator, Airtable Record Creator.
+- **1-Click Variable Picker (`{x}`)**: Click on any input field to pick outputs from previous modules with type badges and live test previews.
+- **Live Test + Continuous Webhook Listening**: Test single runs right inside the builder OR keep a live Webhook listening continuously so incoming data flows automatically through every module & Router branch.
+- **Failure Auto-Pause & Alert System**: Per-workflow or account-default failure alerts via **Telegram**, **Email (Resend/Brevo)**, or **Both**, plus **Auto-Pause on Failure** toggle.
+- **Clone / Duplicate & Easy Delete**: 1-click workflow cloning (with fresh webhook URL, paused by default so you can swap Page ID/tokens safely) and inline delete confirmation.
+- **Admin JSON Module Creator (`/admin/modules`)**: Paste a single module JSON or array of modules, preview value boxes, and click **Run JSON & Create Module** to register custom modules instantly!
 
-## Quick Setup & Deploy
+## Cloudflare Build & Deploy Settings
+- **Build command**: `npm run build:cf`
+- **Deploy command**: `npx wrangler deploy`
+- **Runtime Secret**: Add `FIREBASE_SERVICE_ACCOUNT_JSON` (paste full downloaded Firebase Service Account `.json` file as Secret under **Workers & Pages → sparkflow → Settings → Variables and Secrets**).
+- Optional: Add `ENCRYPTION_KEY` (64 hex chars) to keep encrypted tokens valid even if you rotate your Service Account key.
 
-### 1. Install dependencies (Node.js 20+ / GitHub Codespaces)
-```bash
-npm install
-```
-
-### 2. Firebase Console Setup (`sparkflow-6df30`)
-1. Open [Firebase Console](https://console.firebase.google.com) → project **`sparkflow-6df30`**.
-2. **Authentication → Sign-in method:** Enable **Email/Password**.
-3. **Firestore Database:** Create database (Production mode).
-4. **Firestore → Rules:** Paste the contents of `firebase/firestore.rules` and click **Publish**.
-5. **Firestore → Indexes:** Deploy `firebase/firestore.indexes.json` via Firebase CLI (`firebase deploy --only firestore`), OR click the auto-generated index link if Firestore logs an index error on first run.
-6. **Service Account Credentials (Server-side REST access):**
-   - Go to **Project Settings → Service accounts → Generate new private key**.
-   - Download the JSON file and keep it private (**NEVER commit it to Git!**).
-   - Copy `client_email` → `FIREBASE_CLIENT_EMAIL` and `private_key` → `FIREBASE_PRIVATE_KEY`.
-
-### 3. Local Environment Files (`.env.local` & `.dev.vars`)
-- Copy `.env.example` → `.env.local` (for `npm run dev`) and `.env.production.local` (so `NEXT_PUBLIC_*` inline at build time during `npm run deploy`).
-- Copy `.dev.vars.example` → `.dev.vars` (for `npm run preview` with Wrangler).
-- Generate a 64-hex `ENCRYPTION_KEY`:
-  ```bash
-  node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-  ```
-
-### 4. Set Secrets & Deploy on Cloudflare Workers
-```bash
-npx wrangler login
-npx wrangler secret put FIREBASE_CLIENT_EMAIL
-npx wrangler secret put FIREBASE_PRIVATE_KEY
-npx wrangler secret put ENCRYPTION_KEY
-npx wrangler secret put NEXT_PUBLIC_APP_URL
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_API_KEY
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_PROJECT_ID
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID
-npx wrangler secret put NEXT_PUBLIC_FIREBASE_APP_ID
-
-npm run deploy
-```
-*(When pasting `FIREBASE_PRIVATE_KEY` into `wrangler secret put`, keep literal `\n` escapes or the PEM line breaks as stored in the JSON file — `server-auth.ts` normalizes both automatically.)*
-
-### 5. First Admin Account & Auto-Seed
-- Visit `/login` and **Sign Up** once. Sparkflow automatically seeds `system_settings/global` and the 3 core modules (`webhook_trigger`, `http_downloader`, `facebook_video_uploader`) on first request!
-- Open Firebase Console → **Firestore Database → `profiles` → your UID doc** and change `role` from `"user"` to `"admin"` (keep `max_workflows` as `null` for unlimited automations).
-- **Logout → Login** to unlock the **Admin Control** sidebar menu (`/admin`, `/admin/modules`, `/admin/users`, `/admin/logs`, `/admin/settings`).
-
-*(Optional)* If you disable public signups in **Admin → System Settings**, Sparkflow blocks new profile creation server-side; for full lock-down, also turn off **Enable create (sign-up)** in Firebase Console → Authentication → Settings → User actions.
+## Firebase Console Setup (`sparkflow-6df30`)
+1. Enable **Email/Password** under Authentication → Sign-in method.
+2. Create **Firestore Database** (Production mode).
+3. Publish `firebase/firestore.rules`.
+4. Add composite indexes from `firebase/firestore.indexes.json` (the server also includes automatic fallback if indexes are still building).
+5. Sign up at `/login`, then promote your account in Firestore → `profiles` → your UID doc: set `role` = `"admin"` (`max_workflows` = `null` for unlimited). Logout → Login to see **Admin Control**.
