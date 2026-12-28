@@ -23,13 +23,7 @@ export default async function NewWorkflowPage() {
 
   return (
     <div className="space-y-4">
-      {loadError && (
-        <PageErrorBanner
-          title="Could not load workflow modules"
-          message={loadError}
-          hint="Check Firebase Console -> Firestore Database or open /api/debug/health."
-        />
-      )}
+      {loadError && <PageErrorBanner title="Could not load workflow modules" message={loadError} />}
       <WorkflowBuilder modules={modules} />
     </div>
   );
