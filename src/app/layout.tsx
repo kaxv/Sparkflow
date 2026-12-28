@@ -1,12 +1,13 @@
 import './globals.css';
+import type { ReactNode } from 'react';
 import { ThemeProvider } from '@/components/ThemeProvider';
 
 export const metadata = {
-  title: 'Sparkflow — Workflow Automation',
-  description: 'Secure webhook automation powered by Firebase & Cloudflare Workers.',
+  title: 'Sparkflow — Codeless Workflow Automation',
+  description: 'Make.com & n8n-style codeless automation powered by Firebase & Cloudflare Workers.',
 };
 
-export default function RootLayout({ children }: { children: React.ReactNode }) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
