@@ -1,5 +1,6 @@
 import './globals.css';
 import type { ReactNode } from 'react';
+import { ChunkErrorHandler } from '@/components/ChunkErrorHandler';
 import { ThemeProvider } from '@/components/ThemeProvider';
 
 export const metadata = {
@@ -11,7 +12,10 @@ export default function RootLayout({ children }: { children: ReactNode }) {
   return (
     <html lang="en" suppressHydrationWarning>
       <body>
-        <ThemeProvider>{children}</ThemeProvider>
+        <ThemeProvider>
+          <ChunkErrorHandler />
+          {children}
+        </ThemeProvider>
       </body>
     </html>
   );
