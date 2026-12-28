@@ -9,9 +9,118 @@ import {
   fsSetDoc,
   fsUpdateDoc,
 } from '@/lib/firebase/firestore-rest';
-import type { Workflow } from '@/lib/types';
+import type { WebhookCaptureMode, WebhookCaptureRecord, Workflow } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+const MAX_RECENT_CAPTURES = 5;
+const META_KEYS = new Set(['raw_body', 'webhook_type', 'method', 'received_at']);
+
+function trimForStorage(value: unknown, maxStr = 600, maxDepth = 3): unknown {
+  if (value === null || value === undefined) return null;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return Number.isFinite(value) ? value : null;
+  if (typeof value === 'string') {
+    return value.length > maxStr ? `${value.slice(0, maxStr)}...` : value;
+  }
+  if (maxDepth <= 0) return '[nested]';
+  if (Array.isArray(value)) {
+    return value.slice(0, 15).map((item) => trimForStorage(item, maxStr, maxDepth - 1));
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    const entries = Object.entries(value as Record<string, unknown>).slice(0, 35);
+    for (const [k, v] of entries) {
+      if (v === undefined) continue;
+      out[k] = trimForStorage(v, maxStr, maxDepth - 1);
+    }
+    return out;
+  }
+  return String(value).slice(0, maxStr);
+}
+
+function buildSafeRecentList(
+  existing: WebhookCaptureRecord[] | undefined,
+  params: {
+    now: string;
+    method: string;
+    mode: WebhookCaptureMode;
+    webhookType: string;
+    payload: Record<string, unknown>;
+  }
+): WebhookCaptureRecord[] {
+  const userKeys = Object.keys(params.payload).filter((k) => !META_KEYS.has(k));
+  const cleanPayload = (trimForStorage(params.payload, 500, 3) ?? {}) as Record<string, unknown>;
+  const entry: WebhookCaptureRecord = {
+    id: `cap_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    received_at: params.now,
+    method: params.method,
+    mode: params.mode,
+    webhook_type: params.webhookType,
+    keys: (userKeys.length > 0 ? userKeys : Object.keys(params.payload)).slice(0, 25),
+    payload: cleanPayload,
+  };
+  const prev = Array.isArray(existing) ? existing : [];
+  return [entry, ...prev].slice(0, MAX_RECENT_CAPTURES);
+}
+
+async function persistCaughtWebhook(params: {
+  workflow: Workflow;
+  payload: Record<string, unknown>;
+  method: string;
+  webhookType: string;
+  mode: WebhookCaptureMode;
+  now: string;
+  clearListening: boolean;
+  stepOutputs?: Record<string, Record<string, unknown>> | null;
+}) {
+  const { workflow, payload, method, webhookType, mode, now, clearListening, stepOutputs } = params;
+  const recent = buildSafeRecentList(workflow.recent_webhook_payloads, {
+    now,
+    method,
+    mode,
+    webhookType,
+    payload,
+  });
+  const nextCount = Number(workflow.captured_count || 0) + 1;
+
+  // Store full payload safely (cap strings at 4000 chars so Firestore 1 MB limit is never hit)
+  const storedPayload = (trimForStorage(payload, 4000, 5) ?? {}) as Record<string, unknown>;
+
+  const wfPatch: Record<string, unknown> = {
+    last_test_payload: storedPayload,
+    last_test_received_at: now,
+    last_capture_mode: mode,
+    captured_count: nextCount,
+    recent_webhook_payloads: recent,
+    updated_at: now,
+  };
+  if (clearListening) {
+    wfPatch.is_listening_test = false;
+  }
+  if (stepOutputs !== undefined) {
+    wfPatch.last_step_outputs = stepOutputs;
+  }
+
+  const listenerDoc: Record<string, unknown> = {
+    user_id: workflow.user_id,
+    is_listening_test: clearListening ? false : Boolean(workflow.is_listening_test),
+    last_test_payload: storedPayload,
+    last_test_received_at: now,
+    last_capture_mode: mode,
+    captured_count: nextCount,
+    recent_webhook_payloads: recent,
+    last_step_outputs: stepOutputs !== undefined ? stepOutputs : workflow.last_step_outputs ?? null,
+    updated_at: now,
+  };
+
+  await Promise.all([
+    fsUpdateDoc(`workflows/${workflow.id}`, wfPatch),
+    fsSetDoc(`workflow_test_listeners/${workflow.id}`, listenerDoc),
+  ]);
+
+  return { nextCount, recent, storedPayload };
+}
 
 async function parseIncomingPayload(
   req: NextRequest,
@@ -36,7 +145,11 @@ async function parseIncomingPayload(
 
   const ct = (req.headers.get('content-type') || '').toLowerCase();
 
-  if (webhookType === 'form_data' || ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
+  if (
+    webhookType === 'form_data' ||
+    ct.includes('multipart/form-data') ||
+    ct.includes('application/x-www-form-urlencoded')
+  ) {
     const out: Record<string, unknown> = { ...queryParams };
     const form = await req.formData();
     form.forEach((val, key) => {
@@ -47,7 +160,12 @@ async function parseIncomingPayload(
       }
     });
     return {
-      payload: { ...out, webhook_type: 'form_data', method: req.method, received_at: new Date().toISOString() },
+      payload: {
+        ...out,
+        webhook_type: 'form_data',
+        method: req.method,
+        received_at: new Date().toISOString(),
+      },
       rawText: JSON.stringify(out),
     };
   }
@@ -72,9 +190,10 @@ async function parseIncomingPayload(
   if (rawText.trim()) {
     try {
       const parsed = JSON.parse(rawText);
-      bodyObj = parsed && typeof parsed === 'object' && !Array.isArray(parsed)
-        ? (parsed as Record<string, unknown>)
-        : { data: parsed };
+      bodyObj =
+        parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+          ? (parsed as Record<string, unknown>)
+          : { data: parsed };
     } catch {
       bodyObj = { raw_body: rawText };
     }
@@ -102,10 +221,10 @@ async function parseIncomingPayload(
     payload: {
       ...queryParams,
       ...bodyObj,
-      raw_body: rawText.slice(0, 2000),
       webhook_type: webhookType,
       method: req.method,
       received_at: new Date().toISOString(),
+      raw_body: rawText.slice(0, 1500),
     },
     rawText,
   };
@@ -154,57 +273,87 @@ async function handleWebhook(
         valid = safeCompare(hmacSig, computed);
       }
       if (!valid) {
-        return NextResponse.json({ ok: false, error: 'Invalid webhook signature / secret.' }, { status: 401 });
+        return NextResponse.json(
+          { ok: false, error: 'Invalid webhook signature / secret.' },
+          { status: 401 }
+        );
       }
     }
   }
 
-  // One-shot Test Data Capture Mode (when user clicks "Listen for Test Data" in builder)
+  const now = new Date().toISOString();
+
+  // 1) One-shot Test Data Capture Mode ("Wait for New Data" in builder)
   if (workflow.is_listening_test) {
-    const now = new Date().toISOString();
-    await Promise.all([
-      fsUpdateDoc(`workflows/${workflow.id}`, {
-        last_test_payload: parsed.payload,
-        last_test_received_at: now,
-        is_listening_test: false,
-        updated_at: now,
-      }),
-      fsSetDoc(`workflow_test_listeners/${workflow.id}`, {
-        user_id: workflow.user_id,
-        last_test_payload: parsed.payload,
-        last_test_received_at: now,
-        is_listening_test: false,
-      }),
-    ]);
+    const saved = await persistCaughtWebhook({
+      workflow,
+      payload: parsed.payload,
+      method: req.method,
+      webhookType,
+      mode: 'test_listen',
+      now,
+      clearListening: true,
+    });
 
     return NextResponse.json({
       ok: true,
       mode: 'test_capture',
       webhook_type: webhookType,
-      received_keys: Object.keys(parsed.payload),
+      captured_count: saved.nextCount,
+      received_keys: Object.keys(parsed.payload).filter((k) => !META_KEYS.has(k)),
     });
   }
 
-  // If workflow is paused, log as skipped
+  // 2) Paused Mode: STILL catch & store payload so user can inspect and "Run Existing Data" later!
   if (!workflow.is_active) {
+    const saved = await persistCaughtWebhook({
+      workflow,
+      payload: parsed.payload,
+      method: req.method,
+      webhookType,
+      mode: 'paused',
+      now,
+      clearListening: false,
+    });
+
     await fsCreateDoc('execution_logs', {
       workflow_id: workflow.id,
       user_id: workflow.user_id,
       workflow_name: workflow.name,
       status: 'skipped',
       file_size_bytes: 0,
-      error_message: workflow.paused_reason || 'Workflow is paused.',
+      error_message: workflow.paused_reason || 'Workflow paused — payload caught and saved for testing.',
       fb_video_id: null,
       duration_ms: Date.now() - startedAt,
-      metadata: { webhook_type: webhookType },
-      created_at: new Date().toISOString(),
+      metadata: { webhook_type: webhookType, caught: true, captured_count: saved.nextCount },
+      created_at: now,
     });
-    return NextResponse.json({ ok: false, skipped: true, reason: 'Workflow is paused.' }, { status: 200 });
+
+    return NextResponse.json(
+      {
+        ok: true,
+        skipped: true,
+        caught: true,
+        captured_count: saved.nextCount,
+        reason: 'Workflow is paused, payload caught and saved in builder.',
+      },
+      { status: 200 }
+    );
   }
 
-  // Continuous Live Mode: forward incoming payload immediately to all connected modules & Router branches!
+  // 3) 24/7 Live Mode: Persist caught payload FIRST (so even if downstream fails, data is visible in builder!)
+  const caught = await persistCaughtWebhook({
+    workflow,
+    payload: parsed.payload,
+    method: req.method,
+    webhookType,
+    mode: 'live',
+    now,
+    clearListening: false,
+  });
+
   const outcome = await executeWorkflow({ workflow, payload: parsed.payload, isDryRun: false });
-  const now = new Date().toISOString();
+  const finishedAt = new Date().toISOString();
 
   if (outcome.ok) {
     await Promise.all([
@@ -220,16 +369,21 @@ async function handleWebhook(
         metadata: {
           webhook_type: webhookType,
           steps_run: outcome.trace.length,
+          captured_count: caught.nextCount,
         },
-        created_at: now,
+        created_at: finishedAt,
       }),
       fsIncrementWorkflowStats(workflow.id, true, outcome.bytesTransferred),
       fsUpdateDoc(`workflows/${workflow.id}`, {
-        last_run_at: now,
+        last_run_at: finishedAt,
         last_error: null,
         last_step_outputs: outcome.stepOutputs,
-        updated_at: now,
+        updated_at: finishedAt,
       }),
+      fsUpdateDoc(`workflow_test_listeners/${workflow.id}`, {
+        last_step_outputs: outcome.stepOutputs,
+        updated_at: finishedAt,
+      }).catch(() => {}),
     ]);
 
     if (triggerStep?.config?.response_mode === 'quick_ack') {
@@ -240,12 +394,14 @@ async function handleWebhook(
           // ignore
         }
       }
-      return NextResponse.json({ ok: true, status: 'accepted' });
+      return NextResponse.json({ ok: true, status: 'accepted', caught: true });
     }
 
     return NextResponse.json({
       ok: true,
       status: 'success',
+      caught: true,
+      captured_count: caught.nextCount,
       bytes_transferred: outcome.bytesTransferred,
       fb_video_id: outcome.fbVideoId,
       duration_ms: outcome.durationMs,
@@ -258,21 +414,23 @@ async function handleWebhook(
   const errMsg = outcome.errorMessage || 'Unknown workflow error';
   const failedLabel = outcome.failedStepLabel || 'Unknown Module';
 
-  if (autoPause) {
-    await fsUpdateDoc(`workflows/${workflow.id}`, {
-      is_active: false,
-      paused_reason: `Auto-paused after failure in ${failedLabel}: ${errMsg.slice(0, 200)}`,
-      last_error: errMsg.slice(0, 500),
-      last_run_at: now,
-      updated_at: now,
-    });
-  } else {
-    await fsUpdateDoc(`workflows/${workflow.id}`, {
-      last_error: errMsg.slice(0, 500),
-      last_run_at: now,
-      updated_at: now,
-    });
-  }
+  await fsUpdateDoc(`workflows/${workflow.id}`, {
+    ...(autoPause
+      ? {
+          is_active: false,
+          paused_reason: `Auto-paused after failure in ${failedLabel}: ${errMsg.slice(0, 200)}`,
+        }
+      : {}),
+    last_error: errMsg.slice(0, 500),
+    last_step_outputs: outcome.stepOutputs,
+    last_run_at: finishedAt,
+    updated_at: finishedAt,
+  });
+
+  await fsUpdateDoc(`workflow_test_listeners/${workflow.id}`, {
+    last_step_outputs: outcome.stepOutputs,
+    updated_at: finishedAt,
+  }).catch(() => {});
 
   const originUrl = req.nextUrl.origin;
   const alertResult = await dispatchFailureAlert({
@@ -297,8 +455,10 @@ async function handleWebhook(
         webhook_type: webhookType,
         auto_paused: autoPause,
         alert_result: alertResult,
+        caught: true,
+        captured_count: caught.nextCount,
       },
-      created_at: now,
+      created_at: finishedAt,
     }),
     fsIncrementWorkflowStats(workflow.id, false, 0),
   ]);
@@ -307,6 +467,8 @@ async function handleWebhook(
     {
       ok: false,
       status: 'failed',
+      caught: true,
+      captured_count: caught.nextCount,
       failed_step: failedLabel,
       error: errMsg,
       auto_paused: autoPause,
