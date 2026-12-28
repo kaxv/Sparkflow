@@ -1,10 +1,31 @@
 export type FieldType =
   | 'text'
   | 'textarea'
+  | 'number'
   | 'password_encrypted'
   | 'url'
   | 'select'
-  | 'variable_mapper';
+  | 'multi_select'
+  | 'toggle'
+  | 'variable_mapper'
+  | 'key_value'
+  | 'json';
+
+export type ModuleCategory =
+  | 'trigger'
+  | 'http'
+  | 'flow'
+  | 'telegram'
+  | 'social'
+  | 'email'
+  | 'ai'
+  | 'utility';
+
+export interface SelectOption {
+  label: string;
+  value: string;
+  description?: string;
+}
 
 export interface ModuleFieldSchema {
   key: string;
@@ -12,7 +33,19 @@ export interface ModuleFieldSchema {
   type: FieldType;
   required?: boolean;
   placeholder?: string;
-  options?: string[];
+  description?: string;
+  default_value?: string;
+  options?: (string | SelectOption)[];
+  show_if?: {
+    key: string;
+    equals: string | string[];
+  };
+}
+
+export interface ModuleOutputField {
+  key: string;
+  label: string;
+  type: string;
 }
 
 export interface ModuleDefinition {
@@ -20,12 +53,15 @@ export interface ModuleDefinition {
   slug: string;
   name: string;
   description: string;
-  category: 'trigger' | 'downloader' | 'action' | 'processor';
+  category: ModuleCategory;
   icon: string;
   color: string;
   endpoint_template: string | null;
-  http_method: 'POST' | 'PUT' | 'PATCH' | 'GET';
+  http_method: 'POST' | 'PUT' | 'PATCH' | 'GET' | 'DELETE';
+  headers_template?: Record<string, string> | null;
+  body_template?: string | null;
   config_schema: ModuleFieldSchema[];
+  output_fields?: ModuleOutputField[];
   is_active: boolean;
   is_system: boolean;
   sort_order: number;
@@ -34,28 +70,87 @@ export interface ModuleDefinition {
   updated_at?: string;
 }
 
+export type ConditionOperator =
+  | 'always'
+  | 'fallback'
+  | 'equals'
+  | 'not_equals'
+  | 'contains'
+  | 'not_contains'
+  | 'starts_with'
+  | 'ends_with'
+  | 'exists'
+  | 'not_exists'
+  | 'greater_than'
+  | 'less_than'
+  | 'regex';
+
+export interface BranchCondition {
+  field: string;
+  operator: ConditionOperator;
+  value: string;
+}
+
+export interface RouterBranch {
+  id: string;
+  label: string;
+  mode: 'all' | 'any' | 'always' | 'fallback';
+  conditions: BranchCondition[];
+  steps: WorkflowStep[];
+}
+
 export interface WorkflowStep {
   id: string;
   module_slug: string;
   label: string;
   config: Record<string, string>;
+  disabled?: boolean;
+  branches?: RouterBranch[];
+  children?: WorkflowStep[];
+}
+
+export type AlertChannel = 'none' | 'telegram' | 'email' | 'both';
+
+export interface WorkflowAlertConfig {
+  auto_pause_on_failure: boolean;
+  channel: AlertChannel;
+  use_account_defaults: boolean;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  telegram_thread_id?: string;
+  email_to?: string;
+}
+
+export interface UserAlertSettings {
+  default_channel: AlertChannel;
+  telegram_bot_token?: string;
+  telegram_chat_id?: string;
+  telegram_thread_id?: string;
+  email_to?: string;
 }
 
 export interface Workflow {
   id: string;
   user_id: string;
   name: string;
+  description?: string;
   webhook_id: string;
+  webhook_type?: string;
   webhook_secret?: string | null;
   is_active: boolean;
   is_listening_test: boolean;
   last_test_payload: Record<string, unknown> | null;
   last_test_received_at: string | null;
+  last_step_outputs?: Record<string, Record<string, unknown>> | null;
   steps: WorkflowStep[];
+  alert_config?: WorkflowAlertConfig;
   total_runs: number;
   success_runs: number;
   failed_runs: number;
   total_bytes_transferred: number;
+  last_error?: string | null;
+  last_run_at?: string | null;
+  paused_reason?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -80,6 +175,7 @@ export interface Profile {
   full_name: string | null;
   role: 'user' | 'admin';
   max_workflows: number | null;
+  alert_settings?: UserAlertSettings;
   created_at: string;
 }
 
@@ -88,6 +184,21 @@ export interface SystemSettings {
   allow_public_signups: boolean;
   max_file_size_mb: number;
   default_workflow_limit: number | null;
+  email_provider?: 'none' | 'resend' | 'brevo';
+  email_api_key?: string;
+  email_from?: string;
   seeded_modules_v1?: boolean;
+  seeded_modules_v3?: boolean;
   updated_at?: string;
+}
+
+export interface StepTraceEntry {
+  step_id: string;
+  module_slug: string;
+  label: string;
+  branch_label?: string;
+  status: 'success' | 'failed' | 'skipped';
+  duration_ms: number;
+  output?: Record<string, unknown>;
+  error?: string;
 }
