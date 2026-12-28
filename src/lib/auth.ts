@@ -16,7 +16,7 @@ export const getRequestUser = cache(
     if (!decoded) return null;
 
     const profile = await fsGetDoc<Profile>(`profiles/${decoded.uid}`);
-    if (!profile) return null;
+    if (!profile || profile.is_blocked) return null;
 
     return { userId: decoded.uid, email: decoded.email, profile };
   }
