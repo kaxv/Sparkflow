@@ -22,9 +22,7 @@ export default async function LogsPage() {
     loadError = err instanceof Error ? err.message : String(err);
   }
 
-  if (loadError) {
-    return <PageErrorBanner title="Execution Logs Session Error" message={loadError} />;
-  }
+  if (loadError) return <PageErrorBanner title="Execution Logs Session Error" message={loadError} />;
   if (!session) redirect('/login');
 
   let logs: ExecutionLog[] = [];
@@ -41,38 +39,34 @@ export default async function LogsPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Execution Logs</h1>
+      <h1 className="text-xl font-bold">Execution Logs</h1>
       {loadError && <PageErrorBanner title="Could not load execution logs" message={loadError} />}
       <div className="overflow-x-auto rounded-xl border bg-white dark:border-slate-800 dark:bg-slate-900">
-        <table className="w-full text-left text-sm">
-          <thead className="bg-slate-50 text-xs uppercase text-slate-500 dark:bg-slate-800/50">
+        <table className="w-full text-left text-xs">
+          <thead className="bg-slate-50 uppercase text-slate-500 dark:bg-slate-800/50">
             <tr>
-              <th className="px-4 py-3">Workflow</th>
-              <th className="px-4 py-3">Time</th>
-              <th className="px-4 py-3">Size (MB)</th>
-              <th className="px-4 py-3">Duration</th>
-              <th className="px-4 py-3">Status</th>
-              <th className="px-4 py-3">Details</th>
+              <th className="px-4 py-2.5">Workflow</th>
+              <th className="px-4 py-2.5">Time</th>
+              <th className="px-4 py-2.5">Size (MB)</th>
+              <th className="px-4 py-2.5">Duration</th>
+              <th className="px-4 py-2.5">Status</th>
+              <th className="px-4 py-2.5">Details</th>
             </tr>
           </thead>
           <tbody className="divide-y dark:divide-slate-800">
             {logs.map((l) => (
               <tr key={l.id}>
-                <td className="px-4 py-3 font-medium">{l.workflow_name}</td>
-                <td className="px-4 py-3 text-xs text-slate-500">{formatTime(l.created_at)}</td>
-                <td className="px-4 py-3">{((l.file_size_bytes || 0) / 1048576).toFixed(2)}</td>
-                <td className="px-4 py-3 text-xs">{l.duration_ms ? `${l.duration_ms}ms` : '—'}</td>
-                <td className="px-4 py-3 capitalize">{l.status}</td>
-                <td className="px-4 py-3 text-xs text-rose-500 max-w-xs truncate">
-                  {l.error_message || l.fb_video_id || '—'}
-                </td>
+                <td className="px-4 py-2.5 font-medium">{l.workflow_name}</td>
+                <td className="px-4 py-2.5 text-slate-500 whitespace-nowrap">{formatTime(l.created_at)}</td>
+                <td className="px-4 py-2.5">{((l.file_size_bytes || 0) / 1048576).toFixed(2)}</td>
+                <td className="px-4 py-2.5">{l.duration_ms ? `${l.duration_ms}ms` : '—'}</td>
+                <td className="px-4 py-2.5 capitalize">{l.status}</td>
+                <td className="px-4 py-2.5 text-rose-500 max-w-xs truncate">{l.error_message || l.fb_video_id || '—'}</td>
               </tr>
             ))}
             {logs.length === 0 && (
               <tr>
-                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">
-                  No execution logs yet.
-                </td>
+                <td colSpan={6} className="px-4 py-8 text-center text-slate-500">No execution logs yet.</td>
               </tr>
             )}
           </tbody>
