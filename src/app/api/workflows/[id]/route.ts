@@ -54,20 +54,33 @@ export async function PATCH(
     description?: string;
     is_active?: boolean;
     is_listening_test?: boolean;
+    clear_caught_data?: boolean;
     steps?: WorkflowStep[];
     alert_config?: WorkflowAlertConfig;
   };
 
   await ensureSeedData();
   const modules = await fsQuery<ModuleDefinition>('module_definitions');
-  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  const now = new Date().toISOString();
+  const updates: Record<string, unknown> = { updated_at: now };
+
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
   if (typeof body.description === 'string') updates.description = body.description.trim();
   if (typeof body.is_active === 'boolean') {
     updates.is_active = body.is_active;
     if (body.is_active) updates.paused_reason = null;
   }
-  if (typeof body.is_listening_test === 'boolean') updates.is_listening_test = body.is_listening_test;
+  if (typeof body.is_listening_test === 'boolean') {
+    updates.is_listening_test = body.is_listening_test;
+  }
+  if (body.clear_caught_data === true) {
+    updates.last_test_payload = null;
+    updates.last_test_received_at = null;
+    updates.last_capture_mode = null;
+    updates.captured_count = 0;
+    updates.recent_webhook_payloads = [];
+    updates.last_step_outputs = null;
+  }
   if (Array.isArray(body.steps)) {
     const encSteps = await encryptWorkflowSteps(
       body.steps,
@@ -87,12 +100,23 @@ export async function PATCH(
 
   const updated = await fsUpdateDoc<Workflow>(`workflows/${id}`, updates);
 
-  if (typeof body.is_listening_test === 'boolean') {
+  // Sync test listener doc WITHOUT wiping previously caught data unless user clicked Clear!
+  if (typeof body.is_listening_test === 'boolean' || body.clear_caught_data === true) {
     await fsSetDoc(`workflow_test_listeners/${id}`, {
       user_id: user.userId,
-      is_listening_test: body.is_listening_test,
-      last_test_payload: body.is_listening_test ? null : existing.last_test_payload ?? null,
-      last_test_received_at: body.is_listening_test ? null : existing.last_test_received_at ?? null,
+      is_listening_test:
+        typeof body.is_listening_test === 'boolean'
+          ? body.is_listening_test
+          : Boolean(existing.is_listening_test),
+      last_test_payload: body.clear_caught_data ? null : existing.last_test_payload ?? null,
+      last_test_received_at: body.clear_caught_data ? null : existing.last_test_received_at ?? null,
+      last_capture_mode: body.clear_caught_data ? null : existing.last_capture_mode ?? null,
+      captured_count: body.clear_caught_data ? 0 : Number(existing.captured_count || 0),
+      recent_webhook_payloads: body.clear_caught_data
+        ? []
+        : existing.recent_webhook_payloads ?? [],
+      last_step_outputs: body.clear_caught_data ? null : existing.last_step_outputs ?? null,
+      updated_at: now,
     });
   }
 
