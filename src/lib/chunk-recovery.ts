@@ -5,18 +5,14 @@ const RELOAD_COOLDOWN_MS = 15_000;
 
 export function isChunkLoadError(err: unknown): boolean {
   if (!err) return false;
-
   const name =
     typeof err === 'object' && 'name' in err && typeof (err as { name?: unknown }).name === 'string'
       ? (err as { name: string }).name
       : '';
-
   const message =
     err instanceof Error
       ? err.message
-      : typeof err === 'object' &&
-          'message' in err &&
-          typeof (err as { message?: unknown }).message === 'string'
+      : typeof err === 'object' && 'message' in err && typeof (err as { message?: unknown }).message === 'string'
         ? (err as { message: string }).message
         : String(err);
 
@@ -31,22 +27,14 @@ export function isChunkLoadError(err: unknown): boolean {
 
 export function reloadOnceForChunkError(): boolean {
   if (typeof window === 'undefined') return false;
-
   try {
     const now = Date.now();
-    const lastRaw = window.sessionStorage.getItem(RELOAD_KEY);
-    const lastTs = lastRaw ? Number(lastRaw) : 0;
-
-    if (Number.isFinite(lastTs) && lastTs > 0 && now - lastTs < RELOAD_COOLDOWN_MS) {
-      return false;
-    }
-
+    const lastTs = Number(window.sessionStorage.getItem(RELOAD_KEY) || 0);
+    if (Number.isFinite(lastTs) && lastTs > 0 && now - lastTs < RELOAD_COOLDOWN_MS) return false;
     window.sessionStorage.setItem(RELOAD_KEY, String(now));
   } catch {
-    // sessionStorage unavailable (e.g., strict private mode); allow manual reload fallback only
     return false;
   }
-
   window.location.reload();
   return true;
 }
