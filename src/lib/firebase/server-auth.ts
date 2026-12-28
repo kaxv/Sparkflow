@@ -28,6 +28,7 @@ interface JwkEntry extends JsonWebKey {
 
 let jwkCache: { keys: JwkEntry[]; expiresAt: number } | null = null;
 let oauthCache: { token: string; expiresAt: number; clientEmail: string } | null = null;
+let oauthInFlight: Promise<string> | null = null;
 
 function base64UrlToBytes(input: string): Uint8Array {
   const padded = input
@@ -234,63 +235,73 @@ export async function getFirestoreAccessToken(): Promise<string> {
     return oauthCache.token;
   }
 
-  const nowSec = Math.floor(Date.now() / 1000);
-  const headerB64 = jsonToBase64Url({ alg: 'RS256', typ: 'JWT' });
-  const claimB64 = jsonToBase64Url({
-    iss: clientEmail,
-    scope: FIRESTORE_SCOPE,
-    aud: GOOGLE_TOKEN_URL,
-    iat: nowSec,
-    exp: nowSec + 3600,
-  });
-
-  const unsignedJwt = `${headerB64}.${claimB64}`;
-  const pkcs8Bytes = pemToDerBytes(privateKeyPem);
-  const signingKey = await globalThis.crypto.subtle.importKey(
-    'pkcs8',
-    pkcs8Bytes as BufferSource,
-    { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
-    false,
-    ['sign']
-  );
-
-  const signatureBuf = await globalThis.crypto.subtle.sign(
-    'RSASSA-PKCS1-v1_5',
-    signingKey,
-    encoder.encode(unsignedJwt) as BufferSource
-  );
-  const assertion = `${unsignedJwt}.${bytesToBase64Url(new Uint8Array(signatureBuf))}`;
-
-  const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-    body: new URLSearchParams({
-      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
-      assertion,
-    }).toString(),
-    signal: AbortSignal.timeout(10_000),
-  });
-
-  const tokenData = (await tokenRes.json().catch(() => ({}))) as {
-    access_token?: string;
-    expires_in?: number;
-    error_description?: string;
-    error?: string;
-  };
-
-  if (!tokenRes.ok || !tokenData.access_token) {
-    throw new Error(
-      tokenData.error_description ||
-        tokenData.error ||
-        `Failed to exchange Firebase service account JWT (${tokenRes.status}).`
-    );
+  if (oauthInFlight) {
+    return oauthInFlight;
   }
 
-  const expiresInSec = Number(tokenData.expires_in ?? 3600);
-  oauthCache = {
-    token: tokenData.access_token,
-    expiresAt: Date.now() + Math.max(60, expiresInSec - 120) * 1000,
-    clientEmail,
-  };
-  return tokenData.access_token;
+  oauthInFlight = (async () => {
+    const nowSec = Math.floor(Date.now() / 1000);
+    const headerB64 = jsonToBase64Url({ alg: 'RS256', typ: 'JWT' });
+    const claimB64 = jsonToBase64Url({
+      iss: clientEmail,
+      scope: FIRESTORE_SCOPE,
+      aud: GOOGLE_TOKEN_URL,
+      iat: nowSec,
+      exp: nowSec + 3600,
+    });
+
+    const unsignedJwt = `${headerB64}.${claimB64}`;
+    const pkcs8Bytes = pemToDerBytes(privateKeyPem);
+    const signingKey = await globalThis.crypto.subtle.importKey(
+      'pkcs8',
+      pkcs8Bytes as BufferSource,
+      { name: 'RSASSA-PKCS1-v1_5', hash: 'SHA-256' },
+      false,
+      ['sign']
+    );
+
+    const signatureBuf = await globalThis.crypto.subtle.sign(
+      'RSASSA-PKCS1-v1_5',
+      signingKey,
+      encoder.encode(unsignedJwt) as BufferSource
+    );
+    const assertion = `${unsignedJwt}.${bytesToBase64Url(new Uint8Array(signatureBuf))}`;
+
+    const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+      body: new URLSearchParams({
+        grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+        assertion,
+      }).toString(),
+      signal: AbortSignal.timeout(10_000),
+    });
+
+    const tokenData = (await tokenRes.json().catch(() => ({}))) as {
+      access_token?: string;
+      expires_in?: number;
+      error_description?: string;
+      error?: string;
+    };
+
+    if (!tokenRes.ok || !tokenData.access_token) {
+      throw new Error(
+        tokenData.error_description ||
+          tokenData.error ||
+          `Failed to exchange Firebase service account JWT (${tokenRes.status}).`
+      );
+    }
+
+    const expiresInSec = Number(tokenData.expires_in ?? 3600);
+    oauthCache = {
+      token: tokenData.access_token,
+      expiresAt: Date.now() + Math.max(60, expiresInSec - 120) * 1000,
+      clientEmail,
+    };
+    return tokenData.access_token;
+  })().finally(() => {
+    oauthInFlight = null;
+  });
+
+  return oauthInFlight;
 }
