@@ -1,14 +1,26 @@
 import { encrypt, isEncrypted, MASK_TOKEN } from './crypto';
-import type { ModuleDefinition, WorkflowStep } from './types';
+import type { ModuleDefinition, RouterBranch, WorkflowAlertConfig, WorkflowStep } from './types';
 
-export async function encryptWorkflowSteps(
+function collectExistingSteps(steps: WorkflowStep[] = [], map = new Map<string, WorkflowStep>()) {
+  for (const s of steps) {
+    map.set(s.id, s);
+    if (Array.isArray(s.branches)) {
+      for (const br of s.branches) {
+        collectExistingSteps(br.steps ?? [], map);
+      }
+    }
+    if (Array.isArray(s.children)) {
+      collectExistingSteps(s.children, map);
+    }
+  }
+  return map;
+}
+
+async function encryptStepTree(
   steps: WorkflowStep[],
-  modules: ModuleDefinition[],
-  existingSteps: WorkflowStep[] = []
+  moduleMap: Map<string, ModuleDefinition>,
+  existingMap: Map<string, WorkflowStep>
 ): Promise<WorkflowStep[]> {
-  const moduleMap = new Map(modules.map((m) => [m.slug, m]));
-  const existingMap = new Map(existingSteps.map((s) => [s.id, s]));
-
   return Promise.all(
     steps.map(async (step) => {
       const def = moduleMap.get(step.module_slug);
@@ -36,21 +48,49 @@ export async function encryptWorkflowSteps(
         }
       }
 
-      return {
+      const out: WorkflowStep = {
         id: step.id,
         module_slug: step.module_slug,
         label: step.label || def?.name || step.module_slug,
         config: cleanConfig,
+        disabled: Boolean(step.disabled),
       };
+
+      if (Array.isArray(step.branches)) {
+        out.branches = await Promise.all(
+          step.branches.map(async (br): Promise<RouterBranch> => ({
+            id: br.id,
+            label: br.label || 'Route',
+            mode: br.mode || 'always',
+            conditions: Array.isArray(br.conditions) ? br.conditions : [],
+            steps: await encryptStepTree(br.steps ?? [], moduleMap, existingMap),
+          }))
+        );
+      }
+
+      if (Array.isArray(step.children)) {
+        out.children = await encryptStepTree(step.children, moduleMap, existingMap);
+      }
+
+      return out;
     })
   );
 }
 
-export function maskWorkflowSteps(
+export async function encryptWorkflowSteps(
   steps: WorkflowStep[],
-  modules: ModuleDefinition[]
-): WorkflowStep[] {
+  modules: ModuleDefinition[],
+  existingSteps: WorkflowStep[] = []
+): Promise<WorkflowStep[]> {
   const moduleMap = new Map(modules.map((m) => [m.slug, m]));
+  const existingMap = collectExistingSteps(existingSteps);
+  return encryptStepTree(steps, moduleMap, existingMap);
+}
+
+function maskStepTree(
+  steps: WorkflowStep[],
+  moduleMap: Map<string, ModuleDefinition>
+): WorkflowStep[] {
   return steps.map((step) => {
     const def = moduleMap.get(step.module_slug);
     const secretKeys = new Set(
@@ -62,6 +102,67 @@ export function maskWorkflowSteps(
     for (const [key, val] of Object.entries(step.config ?? {})) {
       maskedConfig[key] = secretKeys.has(key) && val ? MASK_TOKEN : val;
     }
-    return { ...step, config: maskedConfig };
+
+    const out: WorkflowStep = {
+      ...step,
+      config: maskedConfig,
+    };
+    if (Array.isArray(step.branches)) {
+      out.branches = step.branches.map((br) => ({
+        ...br,
+        steps: maskStepTree(br.steps ?? [], moduleMap),
+      }));
+    }
+    if (Array.isArray(step.children)) {
+      out.children = maskStepTree(step.children, moduleMap);
+    }
+    return out;
   });
+}
+
+export function maskWorkflowSteps(
+  steps: WorkflowStep[],
+  modules: ModuleDefinition[]
+): WorkflowStep[] {
+  const moduleMap = new Map(modules.map((m) => [m.slug, m]));
+  return maskStepTree(steps, moduleMap);
+}
+
+export async function encryptAlertConfig(
+  incoming: WorkflowAlertConfig | undefined,
+  existing: WorkflowAlertConfig | undefined
+): Promise<WorkflowAlertConfig> {
+  const base: WorkflowAlertConfig = {
+    auto_pause_on_failure: incoming?.auto_pause_on_failure ?? true,
+    channel: incoming?.channel ?? 'none',
+    use_account_defaults: incoming?.use_account_defaults ?? true,
+    telegram_chat_id: (incoming?.telegram_chat_id ?? '').trim(),
+    telegram_thread_id: (incoming?.telegram_thread_id ?? '').trim(),
+    email_to: (incoming?.email_to ?? '').trim(),
+    telegram_bot_token: '',
+  };
+
+  const rawTok = (incoming?.telegram_bot_token ?? '').trim();
+  const oldTok = existing?.telegram_bot_token;
+  if (!rawTok || rawTok === MASK_TOKEN) {
+    base.telegram_bot_token = oldTok && isEncrypted(oldTok) ? oldTok : '';
+  } else if (isEncrypted(rawTok)) {
+    base.telegram_bot_token = oldTok === rawTok ? rawTok : '';
+  } else {
+    base.telegram_bot_token = await encrypt(rawTok);
+  }
+
+  return base;
+}
+
+export function maskAlertConfig(cfg: WorkflowAlertConfig | undefined): WorkflowAlertConfig {
+  return {
+    auto_pause_on_failure: cfg?.auto_pause_on_failure ?? true,
+    channel: cfg?.channel ?? 'none',
+    use_account_defaults: cfg?.use_account_defaults ?? true,
+    telegram_chat_id: cfg?.telegram_chat_id ?? '',
+    telegram_thread_id: cfg?.telegram_thread_id ?? '',
+    email_to: cfg?.email_to ?? '',
+    telegram_bot_token: cfg?.telegram_bot_token ? MASK_TOKEN : '',
+  };
 }
