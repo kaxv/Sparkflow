@@ -1,5 +1,6 @@
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsQuery } from '@/lib/firebase/firestore-rest';
+import { getModuleIcon } from '@/lib/icons';
 import { PageErrorBanner } from '@/components/PageErrorBanner';
 import type { ModuleDefinition } from '@/lib/types';
 
@@ -22,24 +23,29 @@ export default async function ModuleCatalogPage() {
 
   return (
     <div className="space-y-4">
-      <h1 className="text-2xl font-bold">Available Modules</h1>
+      <div>
+        <h1 className="text-xl font-bold">Module Catalog ({modules.length})</h1>
+        <p className="text-xs text-slate-500">Make.com &amp; n8n-style triggers, flow routers, Telegram, HTTP, social media, AI, and custom JSON modules.</p>
+      </div>
       {loadError && <PageErrorBanner title="Could not load modules" message={loadError} />}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {modules.map((m) => (
-          <div key={m.id} className="rounded-xl border bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center gap-2">
-              <span className="h-3 w-3 rounded-full" style={{ backgroundColor: m.color }} />
-              <h3 className="font-semibold">{m.name}</h3>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {modules.map((m) => {
+          const Icon = getModuleIcon(m.icon);
+          return (
+            <div key={m.id} className="rounded-xl border bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-white" style={{ backgroundColor: m.color || '#6366f1' }}>
+                  <Icon className="h-3.5 w-3.5" />
+                </span>
+                <div className="min-w-0">
+                  <h3 className="truncate text-xs font-semibold">{m.name}</h3>
+                  <p className="text-[10px] capitalize text-indigo-500">{m.category} · {m.config_schema?.length ?? 0} value boxes</p>
+                </div>
+              </div>
+              <p className="mt-2 line-clamp-2 text-[11px] text-slate-500">{m.description}</p>
             </div>
-            <p className="mt-2 text-xs text-slate-500">{m.description}</p>
-            <p className="mt-3 text-[11px] font-mono text-indigo-500 capitalize">
-              {m.category} · {m.config_schema?.length ?? 0} fields
-            </p>
-          </div>
-        ))}
-        {modules.length === 0 && !loadError && (
-          <p className="text-sm text-slate-500">No active modules found.</p>
-        )}
+          );
+        })}
       </div>
     </div>
   );
