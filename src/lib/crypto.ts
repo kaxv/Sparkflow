@@ -97,7 +97,6 @@ async function importAesKey(usage: 'encrypt' | 'decrypt'): Promise<CryptoKey> {
     );
   }
 
-  // Zero-extra-variable fallback: derive 256-bit AES-GCM key via HKDF-SHA256 from Service Account key
   const material = readFallbackKeyMaterial();
   if (!material || !material.pemBody) {
     throw new Error(
@@ -169,6 +168,18 @@ export async function decrypt(cipherPayload: string): Promise<string> {
     combined as BufferSource
   );
   return decoder.decode(plainBuf);
+}
+
+export async function hmacSha256Hex(secret: string, body: string): Promise<string> {
+  const key = await globalThis.crypto.subtle.importKey(
+    'raw',
+    encoder.encode(secret) as BufferSource,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sig = await globalThis.crypto.subtle.sign('HMAC', key, encoder.encode(body) as BufferSource);
+  return Array.from(new Uint8Array(sig), (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
 export function generateWebhookId(): string {
