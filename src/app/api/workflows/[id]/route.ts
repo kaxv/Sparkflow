@@ -2,8 +2,13 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsDeleteDoc, fsGetDoc, fsQuery, fsSetDoc, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
-import { encryptWorkflowSteps, maskWorkflowSteps } from '@/lib/workflow-secrets';
-import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
+import {
+  encryptAlertConfig,
+  encryptWorkflowSteps,
+  maskAlertConfig,
+  maskWorkflowSteps,
+} from '@/lib/workflow-secrets';
+import type { ModuleDefinition, Workflow, WorkflowAlertConfig, WorkflowStep } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -20,13 +25,14 @@ export async function GET(
     fsGetDoc<Workflow>(`workflows/${id}`),
     fsQuery<ModuleDefinition>('module_definitions'),
   ]);
-  if (!wf || wf.user_id !== user.userId) {
+  if (!wf || (wf.user_id !== user.userId && user.profile.role !== 'admin')) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
   return NextResponse.json({
     ...wf,
     steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
+    alert_config: maskAlertConfig(wf.alert_config),
   });
 }
 
@@ -45,23 +51,38 @@ export async function PATCH(
 
   const body = (await req.json()) as {
     name?: string;
+    description?: string;
     is_active?: boolean;
     is_listening_test?: boolean;
     steps?: WorkflowStep[];
+    alert_config?: WorkflowAlertConfig;
   };
 
   await ensureSeedData();
   const modules = await fsQuery<ModuleDefinition>('module_definitions');
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
-  if (typeof body.is_active === 'boolean') updates.is_active = body.is_active;
+  if (typeof body.description === 'string') updates.description = body.description.trim();
+  if (typeof body.is_active === 'boolean') {
+    updates.is_active = body.is_active;
+    if (body.is_active) updates.paused_reason = null;
+  }
   if (typeof body.is_listening_test === 'boolean') updates.is_listening_test = body.is_listening_test;
   if (Array.isArray(body.steps)) {
-    updates.steps = await encryptWorkflowSteps(
+    const encSteps = await encryptWorkflowSteps(
       body.steps,
       modules,
       (existing.steps ?? []) as WorkflowStep[]
     );
+    updates.steps = encSteps;
+    const trig = encSteps.find((s) => s.module_slug === 'webhook_trigger');
+    if (trig) {
+      updates.webhook_type = trig.config?.webhook_type || 'custom_json';
+      updates.webhook_secret = trig.config?.webhook_secret || null;
+    }
+  }
+  if (body.alert_config) {
+    updates.alert_config = await encryptAlertConfig(body.alert_config, existing.alert_config);
   }
 
   const updated = await fsUpdateDoc<Workflow>(`workflows/${id}`, updates);
@@ -78,6 +99,7 @@ export async function PATCH(
   return NextResponse.json({
     ...updated,
     steps: maskWorkflowSteps((updated.steps ?? []) as WorkflowStep[], modules),
+    alert_config: maskAlertConfig(updated.alert_config),
   });
 }
 
@@ -90,7 +112,7 @@ export async function DELETE(
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
   const existing = await fsGetDoc<Workflow>(`workflows/${id}`);
-  if (!existing || existing.user_id !== user.userId) {
+  if (!existing || (existing.user_id !== user.userId && user.profile.role !== 'admin')) {
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
