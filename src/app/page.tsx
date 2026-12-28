@@ -4,6 +4,11 @@ import { getSessionProfile } from '@/lib/auth';
 export const dynamic = 'force-dynamic';
 
 export default async function HomePage() {
-  const session = await getSessionProfile();
+  let session = null;
+  try {
+    session = await getSessionProfile();
+  } catch {
+    session = null;
+  }
   redirect(session ? '/dashboard' : '/login');
 }
