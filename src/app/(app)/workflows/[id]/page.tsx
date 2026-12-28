@@ -2,7 +2,7 @@ import { notFound, redirect } from 'next/navigation';
 import { getSessionProfile } from '@/lib/auth';
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsGetDoc, fsQuery } from '@/lib/firebase/firestore-rest';
-import { maskWorkflowSteps } from '@/lib/workflow-secrets';
+import { maskAlertConfig, maskWorkflowSteps } from '@/lib/workflow-secrets';
 import { WorkflowBuilder } from '@/components/WorkflowBuilder';
 import { PageErrorBanner } from '@/components/PageErrorBanner';
 import type { ModuleDefinition, Profile, Workflow, WorkflowStep } from '@/lib/types';
@@ -23,9 +23,7 @@ export default async function EditWorkflowPage({ params }: { params: Promise<{ i
     loadError = err instanceof Error ? err.message : String(err);
   }
 
-  if (loadError) {
-    return <PageErrorBanner title="Workflow Session Error" message={loadError} />;
-  }
+  if (loadError) return <PageErrorBanner title="Workflow Session Error" message={loadError} />;
   if (!session) redirect('/login');
 
   try {
@@ -43,15 +41,13 @@ export default async function EditWorkflowPage({ params }: { params: Promise<{ i
     loadError = err instanceof Error ? err.message : String(err);
   }
 
-  if (loadError) {
-    return <PageErrorBanner title="Could not load workflow" message={loadError} />;
-  }
-
+  if (loadError) return <PageErrorBanner title="Could not load workflow" message={loadError} />;
   if (!wf || wf.user_id !== session.userId) notFound();
 
   const maskedWf: Workflow = {
     ...wf,
     steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
+    alert_config: maskAlertConfig(wf.alert_config),
   };
 
   return (
