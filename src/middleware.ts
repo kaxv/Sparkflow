@@ -5,6 +5,7 @@ import { verifyFirebaseIdToken } from '@/lib/firebase/server-auth';
 const PROTECTED_PREFIXES = [
   '/dashboard',
   '/workflows',
+  '/alerts',
   '/logs',
   '/credentials',
   '/modules',
@@ -19,7 +20,6 @@ function applyNoCacheHeaders(res: NextResponse, request: NextRequest): NextRespo
     request.method === 'GET' &&
     !path.startsWith('/api/') &&
     (accept.includes('text/html') || request.headers.has('rsc'));
-
   if (isNavOrRsc) {
     res.headers.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.headers.set('Pragma', 'no-cache');
@@ -30,15 +30,11 @@ function applyNoCacheHeaders(res: NextResponse, request: NextRequest): NextRespo
 export async function middleware(request: NextRequest) {
   const path = request.nextUrl.pathname;
   const isProtected = PROTECTED_PREFIXES.some((p) => path === p || path.startsWith(`${p}/`));
-
-  if (path === '/login') {
-    return applyNoCacheHeaders(NextResponse.next(), request);
-  }
+  if (path === '/login') return applyNoCacheHeaders(NextResponse.next(), request);
 
   try {
     const token = request.cookies.get(SESSION_COOKIE_NAME)?.value;
     const verified = token ? await verifyFirebaseIdToken(token) : null;
-
     if (isProtected && !verified) {
       const url = request.nextUrl.clone();
       url.pathname = '/login';
@@ -47,7 +43,6 @@ export async function middleware(request: NextRequest) {
       if (token) redirectRes.cookies.delete(SESSION_COOKIE_NAME);
       return applyNoCacheHeaders(redirectRes, request);
     }
-
     return applyNoCacheHeaders(NextResponse.next(), request);
   } catch (err) {
     console.error('[middleware] error on', path, err);
