@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
 import { encrypt, isEncrypted, MASK_TOKEN } from '@/lib/crypto';
 import { getSystemSettings } from '@/lib/firebase/bootstrap';
-import { fsUpdateDoc } from '@/lib/firebase/firestore-rest';
+import { fsCount, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
 import type { SystemSettings } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -10,8 +10,19 @@ export const dynamic = 'force-dynamic';
 function maskSystem(s: SystemSettings): SystemSettings {
   return {
     ...s,
+    gmail_app_password: s.gmail_app_password ? MASK_TOKEN : '',
     email_api_key: s.email_api_key ? MASK_TOKEN : '',
+    invite_code: s.invite_code ? s.invite_code : '',
   };
+}
+
+async function encryptSecret(incoming: string | undefined, oldVal: string | undefined): Promise<string> {
+  if (incoming === undefined) return oldVal && isEncrypted(oldVal) ? oldVal : '';
+  const raw = incoming.trim();
+  if (!raw) return '';
+  if (raw === MASK_TOKEN) return oldVal && isEncrypted(oldVal) ? oldVal : '';
+  if (isEncrypted(raw)) return oldVal === raw ? raw : '';
+  return encrypt(raw);
 }
 
 export async function GET() {
@@ -19,8 +30,8 @@ export async function GET() {
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-  const settings = await getSystemSettings();
-  return NextResponse.json(maskSystem(settings));
+  const [settings, userCount] = await Promise.all([getSystemSettings(), fsCount('profiles').catch(() => 0)]);
+  return NextResponse.json({ ...maskSystem(settings), current_user_count: userCount });
 }
 
 export async function PATCH(req: NextRequest) {
@@ -31,32 +42,41 @@ export async function PATCH(req: NextRequest) {
   const existing = await getSystemSettings();
   const body = (await req.json()) as Partial<SystemSettings>;
 
-  let encEmailKey = existing.email_api_key || '';
-  if (typeof body.email_api_key === 'string') {
-    const raw = body.email_api_key.trim();
-    if (!raw) encEmailKey = '';
-    else if (raw !== MASK_TOKEN) {
-      encEmailKey = isEncrypted(raw) ? existing.email_api_key || '' : await encrypt(raw);
-    }
+  const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if ('site_name' in body) updates.site_name = String(body.site_name || 'Sparkflow').trim();
+  if ('site_tagline' in body) updates.site_tagline = String(body.site_tagline || '').trim();
+  if ('favicon_url' in body) updates.favicon_url = String(body.favicon_url || '').trim();
+  if ('logo_url' in body) updates.logo_url = String(body.logo_url || '').trim();
+  if ('accent_color' in body) updates.accent_color = String(body.accent_color || 'indigo');
+  if ('default_theme' in body) updates.default_theme = body.default_theme === 'light' ? 'light' : 'dark';
+  if ('support_email' in body) updates.support_email = String(body.support_email || '').trim();
+  if ('footer_text' in body) updates.footer_text = String(body.footer_text || '').trim();
+  if ('maintenance_mode' in body) updates.maintenance_mode = Boolean(body.maintenance_mode);
+  if ('allow_public_signups' in body) updates.allow_public_signups = Boolean(body.allow_public_signups);
+  if ('max_registered_users' in body) {
+    const v = body.max_registered_users;
+    updates.max_registered_users = v === null || v === undefined || String(v).trim() === '' ? null : Math.max(1, Number(v));
   }
-
-  const emailProvider =
-    body.email_provider === 'resend' || body.email_provider === 'brevo'
+  if ('invite_code_required' in body) updates.invite_code_required = Boolean(body.invite_code_required);
+  if ('invite_code' in body) updates.invite_code = String(body.invite_code || '').trim();
+  if ('allowed_email_domains' in body) updates.allowed_email_domains = String(body.allowed_email_domains || '').trim();
+  if ('max_file_size_mb' in body) updates.max_file_size_mb = Math.max(5, Math.min(2000, Number(body.max_file_size_mb || 100)));
+  if ('default_workflow_limit' in body) {
+    const v = body.default_workflow_limit;
+    updates.default_workflow_limit = v === null || v === undefined || String(v).trim() === '' ? null : Math.max(1, Number(v));
+  }
+  if ('default_auto_pause_on_failure' in body) updates.default_auto_pause_on_failure = Boolean(body.default_auto_pause_on_failure);
+  if ('email_provider' in body) {
+    updates.email_provider = ['gmail', 'gmail_relay', 'resend', 'brevo'].includes(String(body.email_provider))
       ? body.email_provider
       : 'none';
+  }
+  if ('gmail_user' in body) updates.gmail_user = String(body.gmail_user || '').trim();
+  if ('gmail_relay_url' in body) updates.gmail_relay_url = String(body.gmail_relay_url || '').trim();
+  if ('email_from' in body) updates.email_from = String(body.email_from || '').trim();
+  if ('gmail_app_password' in body) updates.gmail_app_password = await encryptSecret(body.gmail_app_password, existing.gmail_app_password);
+  if ('email_api_key' in body) updates.email_api_key = await encryptSecret(body.email_api_key, existing.email_api_key);
 
-  const updated = await fsUpdateDoc<SystemSettings>('system_settings/global', {
-    site_name: String(body.site_name || 'Sparkflow'),
-    allow_public_signups: Boolean(body.allow_public_signups),
-    max_file_size_mb: Math.max(5, Math.min(2000, Number(body.max_file_size_mb || 100))),
-    default_workflow_limit:
-      body.default_workflow_limit === null || body.default_workflow_limit === undefined || String(body.default_workflow_limit) === ''
-        ? null
-        : Math.max(1, Number(body.default_workflow_limit)),
-    email_provider: emailProvider,
-    email_api_key: encEmailKey,
-    email_from: String(body.email_from || '').trim(),
-    updated_at: new Date().toISOString(),
-  });
+  const updated = await fsUpdateDoc<SystemSettings>('system_settings/global', updates);
   return NextResponse.json(maskSystem(updated));
 }
