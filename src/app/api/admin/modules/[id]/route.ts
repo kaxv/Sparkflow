@@ -21,7 +21,21 @@ export async function PATCH(
 
   const body = await req.json();
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  const fields = ['name', 'description', 'category', 'icon', 'color', 'endpoint_template', 'http_method', 'config_schema', 'is_active', 'sort_order'];
+  const fields = [
+    'name',
+    'description',
+    'category',
+    'icon',
+    'color',
+    'endpoint_template',
+    'http_method',
+    'headers_template',
+    'body_template',
+    'config_schema',
+    'output_fields',
+    'is_active',
+    'sort_order',
+  ];
   for (const key of fields) {
     if (key in body) updates[key] = body[key];
   }
