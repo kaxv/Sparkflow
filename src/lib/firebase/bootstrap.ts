@@ -1,6 +1,7 @@
-import { fsGetDoc, fsSetDoc, fsUpdateDoc } from './firestore-rest';
+import { cache } from 'react';
+import { fsBatchCommit, fsGetDoc, fsQuery, type FsBatchWrite } from './firestore-rest';
 import { CORE_MODULE_CATALOG } from '../module-catalog';
-import type { SystemSettings } from '../types';
+import type { ModuleDefinition, SystemSettings } from '../types';
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   site_name: 'Sparkflow',
@@ -32,63 +33,100 @@ export const DEFAULT_SETTINGS: SystemSettings = {
 };
 
 let isolateBootstrapped = false;
+let inFlightSeed: Promise<SystemSettings | null> | null = null;
 
-export async function ensureSeedData(): Promise<void> {
-  if (isolateBootstrapped) return;
+async function runSeedCheck(): Promise<SystemSettings | null> {
   const now = new Date().toISOString();
-
   const existing = await fsGetDoc<SystemSettings>('system_settings/global');
+
   if (!existing) {
-    await fsSetDoc('system_settings/global', { ...DEFAULT_SETTINGS, updated_at: now });
-    await Promise.all(
-      CORE_MODULE_CATALOG.map((m) =>
-        fsSetDoc(`module_definitions/${m.slug}`, {
-          ...m,
-          created_at: now,
-          updated_at: now,
-        })
-      )
-    );
+    const freshSettings: SystemSettings = { ...DEFAULT_SETTINGS, updated_at: now };
+    const writes: FsBatchWrite[] = [
+      { type: 'set', path: 'system_settings/global', data: { ...freshSettings } },
+      ...CORE_MODULE_CATALOG.map((m) => ({
+        type: 'set' as const,
+        path: `module_definitions/${m.slug}`,
+        data: { ...m, created_at: now, updated_at: now },
+      })),
+    ];
+    await fsBatchCommit(writes);
     isolateBootstrapped = true;
-    return;
+    return freshSettings;
   }
 
   if (!existing.seeded_modules_v4) {
-    await Promise.all(
-      CORE_MODULE_CATALOG.map(async (m) => {
-        const mod = await fsGetDoc(`module_definitions/${m.slug}`);
-        if (!mod) {
-          await fsSetDoc(`module_definitions/${m.slug}`, {
-            ...m,
-            created_at: now,
-            updated_at: now,
-          });
-        } else {
-          // Backfill app grouping metadata without overwriting user edits
-          await fsUpdateDoc(`module_definitions/${m.slug}`, {
-            app_key: m.app_key,
-            app_name: m.app_name,
-            app_color: m.app_color,
-            app_icon: m.app_icon,
-            category: m.category,
-            updated_at: now,
-          }).catch(() => {});
-        }
-      })
+    const existingModules = await fsQuery<ModuleDefinition>('module_definitions', { limit: 500 });
+    const existingIds = new Set(existingModules.map((d) => d.id));
+
+    const writes: FsBatchWrite[] = CORE_MODULE_CATALOG.map((m) =>
+      existingIds.has(m.slug)
+        ? {
+            type: 'update' as const,
+            path: `module_definitions/${m.slug}`,
+            data: {
+              app_key: m.app_key,
+              app_name: m.app_name,
+              app_color: m.app_color,
+              app_icon: m.app_icon,
+              category: m.category,
+              updated_at: now,
+            },
+            mask: ['app_key', 'app_name', 'app_color', 'app_icon', 'category', 'updated_at'],
+          }
+        : {
+            type: 'set' as const,
+            path: `module_definitions/${m.slug}`,
+            data: { ...m, created_at: now, updated_at: now },
+          }
     );
-    await fsUpdateDoc('system_settings/global', {
+
+    writes.push({
+      type: 'update',
+      path: 'system_settings/global',
+      data: {
+        seeded_modules_v1: true,
+        seeded_modules_v3: true,
+        seeded_modules_v4: true,
+        updated_at: now,
+      },
+      mask: ['seeded_modules_v1', 'seeded_modules_v3', 'seeded_modules_v4', 'updated_at'],
+    });
+
+    await fsBatchCommit(writes);
+    isolateBootstrapped = true;
+    return {
+      ...existing,
       seeded_modules_v1: true,
       seeded_modules_v3: true,
       seeded_modules_v4: true,
       updated_at: now,
-    });
+    };
   }
 
   isolateBootstrapped = true;
+  return existing;
 }
 
-export async function getSystemSettings(): Promise<SystemSettings> {
-  await ensureSeedData();
+export async function ensureSeedData(): Promise<void> {
+  if (isolateBootstrapped) return;
+  if (!inFlightSeed) {
+    inFlightSeed = runSeedCheck().finally(() => {
+      inFlightSeed = null;
+    });
+  }
+  await inFlightSeed;
+}
+
+export const getSystemSettings = cache(async (): Promise<SystemSettings> => {
+  if (!isolateBootstrapped) {
+    if (!inFlightSeed) {
+      inFlightSeed = runSeedCheck().finally(() => {
+        inFlightSeed = null;
+      });
+    }
+    const seededDoc = await inFlightSeed;
+    return seededDoc ? { ...DEFAULT_SETTINGS, ...seededDoc } : DEFAULT_SETTINGS;
+  }
   const doc = await fsGetDoc<SystemSettings>('system_settings/global');
   return doc ? { ...DEFAULT_SETTINGS, ...doc } : DEFAULT_SETTINGS;
-}
+});
