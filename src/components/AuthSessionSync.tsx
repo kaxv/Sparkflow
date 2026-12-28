@@ -22,23 +22,19 @@ export function AuthSessionSync() {
           try {
             const token = await user.getIdToken();
             const prev = lastSyncRef.current;
-            if (prev && prev.token === token && Date.now() - prev.at < 40 * 60 * 1000) {
-              return;
-            }
+            if (prev && prev.token === token && Date.now() - prev.at < 40 * 60 * 1000) return;
             const res = await fetch('/api/auth/session', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({ idToken: token }),
             });
-            if (res.ok) {
-              lastSyncRef.current = { token, at: Date.now() };
-            }
+            if (res.ok) lastSyncRef.current = { token, at: Date.now() };
           } catch {
-            // ignore transient network errors
+            // ignore transient errors
           }
         });
       } catch {
-        // ignore client SDK lazy-load errors
+        // ignore lazy-load errors
       }
     })();
 
