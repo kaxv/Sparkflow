@@ -33,18 +33,14 @@ export default async function AdminOverviewPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <h1 className="text-2xl font-bold">Admin System Control</h1>
+    <div className="space-y-5">
+      <h1 className="text-xl font-bold">Admin System Control</h1>
       {loadError && <PageErrorBanner title="Could not load admin metrics" message={loadError} />}
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {cards.map((c) => (
-          <Link
-            key={c.label}
-            href={c.href}
-            className="rounded-xl border bg-white p-5 hover:border-amber-500 dark:border-slate-800 dark:bg-slate-900"
-          >
-            <p className="text-sm text-slate-500">{c.label}</p>
-            <p className="mt-2 text-3xl font-bold">{c.value}</p>
+          <Link key={c.label} href={c.href} className="rounded-xl border bg-white p-4 hover:border-amber-500 dark:border-slate-800 dark:bg-slate-900">
+            <p className="text-xs text-slate-500">{c.label}</p>
+            <p className="mt-1.5 text-2xl font-bold">{c.value}</p>
           </Link>
         ))}
       </div>
