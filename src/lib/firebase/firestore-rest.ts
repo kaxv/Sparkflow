@@ -53,9 +53,7 @@ function encodeValue(val: FsValueInput): FirestoreRawValue {
   }
   if (typeof val === 'object') {
     const fields = encodeFields(val as Record<string, unknown>);
-    return Object.keys(fields).length === 0
-      ? { mapValue: {} }
-      : { mapValue: { fields } };
+    return Object.keys(fields).length === 0 ? { mapValue: {} } : { mapValue: { fields } };
   }
   return { stringValue: String(val) };
 }
@@ -247,9 +245,7 @@ function buildWhereClause(filters?: FsWhereFilter[]) {
 function normalizeComparable(val: unknown): string | number | boolean | null {
   if (val === undefined || val === null) return null;
   if (val instanceof Date) return val.toISOString();
-  if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') {
-    return val;
-  }
+  if (typeof val === 'number' || typeof val === 'string' || typeof val === 'boolean') return val;
   return String(val);
 }
 
@@ -291,14 +287,12 @@ function applyClientPostProcess<T>(
   skipFilters = 0
 ): (T & { id: string })[] {
   let result = rows;
-
   if (options.where && options.where.length > skipFilters) {
     const remainingFilters = options.where.slice(skipFilters);
     result = result.filter((row) =>
       remainingFilters.every((f) => matchesFilter(row as Record<string, unknown>, f))
     );
   }
-
   if (options.orderBy?.length) {
     result = [...result].sort((a, b) => {
       for (const ord of options.orderBy!) {
@@ -306,19 +300,15 @@ function applyClientPostProcess<T>(
           (a as Record<string, unknown>)[ord.field],
           (b as Record<string, unknown>)[ord.field]
         );
-        if (cmp !== 0) {
-          return ord.direction === 'DESCENDING' ? -cmp : cmp;
-        }
+        if (cmp !== 0) return ord.direction === 'DESCENDING' ? -cmp : cmp;
       }
       return 0;
     });
   }
-
   const start = typeof options.offset === 'number' && options.offset > 0 ? options.offset : 0;
   const end =
     typeof options.limit === 'number' && options.limit > 0 ? start + options.limit : undefined;
   result = result.slice(start, end);
-
   if (options.select?.length) {
     const allow = new Set(options.select);
     result = result.map((row) => {
@@ -331,7 +321,6 @@ function applyClientPostProcess<T>(
       return projected as T & { id: string };
     });
   }
-
   return result;
 }
 
@@ -380,13 +369,10 @@ export async function fsQuery<T = Record<string, unknown>>(
     return await runStructuredQuery<T>(collection, options);
   } catch (err) {
     if (!isMissingIndexError(err)) throw err;
-
     const fallbackLimit = Math.min(
       500,
       Math.max(200, ((options.offset ?? 0) + (options.limit ?? 50)) * 2)
     );
-
-    // Attempt 1: keep all where filters, drop orderBy/select/offset and sort in JS
     if (options.where?.length) {
       try {
         const raw = await runStructuredQuery<T>(collection, {
@@ -397,8 +383,6 @@ export async function fsQuery<T = Record<string, unknown>>(
       } catch (retryErr) {
         if (!isMissingIndexError(retryErr)) throw retryErr;
       }
-
-      // Attempt 2: keep only the first where filter (single-field auto-indexed in Firestore)
       if (options.where.length > 1) {
         const raw = await runStructuredQuery<T>(collection, {
           where: [options.where[0]],
@@ -407,8 +391,6 @@ export async function fsQuery<T = Record<string, unknown>>(
         return applyClientPostProcess(raw, options, 1);
       }
     }
-
-    // Attempt 3: plain bounded collection scan
     const raw = await runStructuredQuery<T>(collection, { limit: fallbackLimit });
     return applyClientPostProcess(raw, options, 0);
   }
@@ -432,17 +414,13 @@ export async function fsCount(collection: string, whereFilters?: FsWhereFilter[]
       }),
     });
     if (!res.ok) throw new Error(await parseErrorMessage(res));
-
     const rows = (await res.json()) as {
       result?: { aggregateFields?: { count?: { integerValue?: string } } };
     }[];
     return Number(rows[0]?.result?.aggregateFields?.count?.integerValue ?? 0);
   } catch (err) {
     if (!isMissingIndexError(err)) throw err;
-    const rows = await fsQuery(collection, {
-      where: whereFilters,
-      limit: 500,
-    });
+    const rows = await fsQuery(collection, { where: whereFilters, limit: 500 });
     return rows.length;
   }
 }
