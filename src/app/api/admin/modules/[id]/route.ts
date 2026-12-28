@@ -5,15 +5,10 @@ import type { ModuleDefinition } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export async function PATCH(
-  req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function PATCH(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') {
-    return NextResponse.json({ error: 'Forbidden: Admin only' }, { status: 403 });
-  }
+  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const { id } = await context.params;
   const existing = await fsGetDoc(`module_definitions/${id}`);
@@ -21,40 +16,28 @@ export async function PATCH(
 
   const body = await req.json();
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
-  const fields = [
-    'name',
-    'description',
-    'category',
-    'icon',
-    'color',
-    'endpoint_template',
-    'http_method',
-    'headers_template',
-    'body_template',
-    'config_schema',
-    'output_fields',
-    'is_active',
-    'sort_order',
-  ];
-  for (const key of fields) {
+  for (const key of [
+    'name', 'app_key', 'app_name', 'app_color', 'app_icon', 'description',
+    'category', 'icon', 'color', 'endpoint_template', 'http_method',
+    'headers_template', 'body_template', 'config_schema', 'output_fields',
+    'is_active', 'sort_order',
+  ]) {
     if (key in body) updates[key] = body[key];
   }
-
   const updated = await fsUpdateDoc<ModuleDefinition>(`module_definitions/${id}`, updates);
   return NextResponse.json(updated);
 }
 
-export async function DELETE(
-  _req: NextRequest,
-  context: { params: Promise<{ id: string }> }
-) {
+export async function DELETE(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') {
-    return NextResponse.json({ error: 'Forbidden: Admin only' }, { status: 403 });
-  }
+  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const { id } = await context.params;
+  const existing = await fsGetDoc<ModuleDefinition>(`module_definitions/${id}`);
+  if (existing?.is_system && req.nextUrl.searchParams.get('force') !== 'true') {
+    return NextResponse.json({ error: 'Core system module is protected. Toggle Disabled instead, or confirm force delete.' }, { status: 409 });
+  }
   await fsDeleteDoc(`module_definitions/${id}`);
   return NextResponse.json({ ok: true });
 }
