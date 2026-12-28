@@ -1,12 +1,7 @@
-# dependencies
 /node_modules
 /.pnp
 .pnp.js
-
-# testing
 /coverage
-
-# next.js, cloudflare opennext & firebase
 /.next/
 /.open-next/
 /.wrangler/
@@ -16,18 +11,12 @@
 cloudflare-env.d.ts
 firebase-debug.log
 firestore-debug.log
-
-# service account keys (NEVER commit!)
 *firebase-adminsdk*.json
 service-account*.json
-
-# misc
 .DS_Store
 *.pem
 *.tsbuildinfo
 next-env.d.ts
-
-# local env & wrangler secrets (NEVER commit secrets!)
 .env
 .env.local
 .env.development.local
