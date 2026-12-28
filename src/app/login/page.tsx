@@ -26,7 +26,6 @@ export default function LoginPage() {
       })
       .catch(() => {});
 
-    // Silently restore session cookie if Firebase persisted user exists
     void (async () => {
       try {
         const { getFirebaseAuth } = await import('@/lib/firebase/client');
@@ -50,7 +49,7 @@ export default function LoginPage() {
           }
         });
       } catch {
-        // ignore client init error during hydration
+        // ignore client init error
       }
     })();
 
@@ -75,10 +74,7 @@ export default function LoginPage() {
           updateProfile,
         },
         { getFirebaseAuth },
-      ] = await Promise.all([
-        import('firebase/auth'),
-        import('@/lib/firebase/client'),
-      ]);
+      ] = await Promise.all([import('firebase/auth'), import('@/lib/firebase/client')]);
       const auth = getFirebaseAuth();
 
       if (mode === 'login') {
@@ -110,9 +106,7 @@ export default function LoginPage() {
         });
         const data = (await res.json().catch(() => ({}))) as { error?: string };
         if (!res.ok) {
-          if (res.status === 403) {
-            await deleteUser(cred.user).catch(() => {});
-          }
+          if (res.status === 403) await deleteUser(cred.user).catch(() => {});
           await signOut(auth).catch(() => {});
           throw new Error(data.error || 'Signup blocked by server.');
         }
@@ -130,26 +124,26 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen items-center justify-center p-4">
-      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-8 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="mb-6 flex items-center gap-2 font-bold text-xl">
-          <span className="flex h-9 w-9 items-center justify-center rounded-lg bg-indigo-600 text-white">
-            <Zap className="h-5 w-5" />
+      <div className="w-full max-w-md rounded-2xl border border-slate-200 bg-white p-7 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="mb-5 flex items-center gap-2 font-bold text-lg">
+          <span className="flex h-8 w-8 items-center justify-center rounded-lg bg-indigo-600 text-white">
+            <Zap className="h-4 w-4" />
           </span>
           Sparkflow
         </div>
 
-        <h1 className="text-xl font-semibold">
+        <h1 className="text-lg font-semibold">
           {mode === 'login' ? 'Sign in to your workspace' : 'Create your account'}
         </h1>
 
-        <form onSubmit={onSubmit} className="mt-6 space-y-4">
+        <form onSubmit={(e) => void onSubmit(e)} className="mt-5 space-y-3.5">
           {mode === 'signup' && (
             <input
               required
               placeholder="Full Name"
               value={fullName}
               onChange={(e) => setFullName(e.target.value)}
-              className="w-full rounded-lg border px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+              className="w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
             />
           )}
           <input
@@ -158,7 +152,7 @@ export default function LoginPage() {
             placeholder="Email address"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
           <input
             required
@@ -167,7 +161,7 @@ export default function LoginPage() {
             placeholder="Password (min 6 chars)"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border px-3 py-2.5 text-sm dark:border-slate-700 dark:bg-slate-950"
+            className="w-full rounded-lg border px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-950"
           />
           {error && <p className="rounded bg-rose-500/10 p-2.5 text-xs text-rose-500">{error}</p>}
           <button
