@@ -1,11 +1,3 @@
-# Copy to .dev.vars for local Cloudflare Wrangler preview (`npm run preview`)
-NEXT_PUBLIC_FIREBASE_API_KEY=AIzaSyBBtw2zTyT5b-F4d-4PbrTM9qFZF6IbG5U
-NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN=sparkflow-6df30.firebaseapp.com
-NEXT_PUBLIC_FIREBASE_PROJECT_ID=sparkflow-6df30
-NEXT_PUBLIC_FIREBASE_STORAGE_BUCKET=sparkflow-6df30.firebasestorage.app
-NEXT_PUBLIC_FIREBASE_MESSAGING_SENDER_ID=1014588869625
-NEXT_PUBLIC_FIREBASE_APP_ID=1:1014588869625:web:df7f3860a00d9826148b28
-FIREBASE_CLIENT_EMAIL=firebase-adminsdk-xxxxx@sparkflow-6df30.iam.gserviceaccount.com
-FIREBASE_PRIVATE_KEY="-----BEGIN PRIVATE KEY-----\nYOUR_PRIVATE_KEY_HERE\n-----END PRIVATE KEY-----\n"
-ENCRYPTION_KEY=REPLACE_WITH_64_HEX_CHARACTER_KEY
-NEXT_PUBLIC_APP_URL=http://localhost:8787
+# Local Wrangler preview (.dev.vars)
+FIREBASE_SERVICE_ACCOUNT_JSON='{"type":"service_account","project_id":"sparkflow-6df30","client_email":"...","private_key":"-----BEGIN PRIVATE KEY-----\\n...\\n-----END PRIVATE KEY-----\\n"}'
+# ENCRYPTION_KEY=REPLACE_WITH_64_HEX_CHARACTER_KEY
