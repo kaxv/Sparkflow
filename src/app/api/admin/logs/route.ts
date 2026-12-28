@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
-import { fsDeleteDoc, fsQuery } from '@/lib/firebase/firestore-rest';
+import { fsBatchCommit, fsQuery } from '@/lib/firebase/firestore-rest';
 import type { ExecutionLog } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +31,8 @@ export async function DELETE(req: NextRequest) {
     const ts = r.created_at ? new Date(r.created_at).getTime() : 0;
     return days === 0 || (ts > 0 && ts < cutoffMs);
   });
-  await Promise.all(toDelete.map((r) => fsDeleteDoc(`execution_logs/${r.id}`)));
+  await fsBatchCommit(
+    toDelete.map((r) => ({ type: 'delete' as const, path: `execution_logs/${r.id}` }))
+  );
   return NextResponse.json({ ok: true, deleted: toDelete.length });
 }
