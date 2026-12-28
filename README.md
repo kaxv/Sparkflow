@@ -1,32 +1,21 @@
-# Sparkflow v3.0 — Codeless Workflow Automation (Firebase + Cloudflare Workers)
+# Sparkflow v4.0 — Complete Make.com & n8n-Style Automation Platform
 
-Complete Make.com & n8n-style visual workflow automation platform built with **Next.js 15 (App Router)**, **TypeScript**, **Tailwind CSS**, **Firebase (Auth + Cloud Firestore)**, and **Cloudflare Workers** (`@opennextjs/cloudflare`).
+Built on **Next.js 15**, **TypeScript**, **Tailwind CSS**, **Firebase (Auth + Cloud Firestore)**, and **Cloudflare Workers** (`@opennextjs/cloudflare`).
 
-## Key Capabilities in v3.0
-- **Blank Canvas Builder**: Starts empty (no default pre-loaded modules). First ask for **Automation Name**, then pick any module from a compact searchable picker. Click **`+`** to chain unlimited modules!
-- **100% Custom Dropdowns**: Zero native browser `<select>` elements anywhere — uses custom accessible `CustomSelect` menus throughout.
-- **28 Pre-Built Make.com & n8n Modules** (auto-seeded on first request):
-  - **Triggers**: Webhook Trigger (6 types: Custom JSON, Form Data/Multipart, Query Params/GET, Raw Body, Signed Secret, Mailhook), Schedule Trigger, Email/Mailhook Trigger.
-  - **HTTP & File Download**: HTTP Request (GET/POST/PUT/PATCH/DELETE + headers/auth/body), HTTP File Downloader with **auto file-extension & type detection** via magic bytes + headers + URL (`.mp4` → Video, `.mp3`/`.wav` → Audio/Song, `.pdf` → PDF Document, `.jpg`/`.png` → Image, `.zip` → Archive).
-  - **Flow Control & Codeless Joining**: **Router** (unlimited parallel branches with conditional filters & fallback!), **Switch**, **Filter**, **Split / Iterator**, **Aggregator**, **Set Variable / Transformer**, **Delay**.
-  - **Telegram Suite**: Send Message, Send Video, Send Photo, Send Audio/Song, Send Document/PDF, **Smart Auto-Send (by detected file type)**, Send Media Group.
-  - **Social Media**: Facebook Pages Video Uploader (Graph API v21.0 + 4 MB resumable chunks), Facebook Text/Photo Post, Instagram Reels/Media Publisher, Pinterest Pin Creator, X Post Creator, Discord Webhook, Slack Webhook, YouTube Video Init.
-  - **Email, AI & Productivity**: Email Sender (Resend / Brevo / Webhook), OpenAI-Compatible AI Node (OpenAI/Groq/Workers AI/DeepSeek), Google Sheets Append Row, Notion Page Creator, Airtable Record Creator.
-- **1-Click Variable Picker (`{x}`)**: Click on any input field to pick outputs from previous modules with type badges and live test previews.
-- **Live Test + Continuous Webhook Listening**: Test single runs right inside the builder OR keep a live Webhook listening continuously so incoming data flows automatically through every module & Router branch.
-- **Failure Auto-Pause & Alert System**: Per-workflow or account-default failure alerts via **Telegram**, **Email (Resend/Brevo)**, or **Both**, plus **Auto-Pause on Failure** toggle.
-- **Clone / Duplicate & Easy Delete**: 1-click workflow cloning (with fresh webhook URL, paused by default so you can swap Page ID/tokens safely) and inline delete confirmation.
-- **Admin JSON Module Creator (`/admin/modules`)**: Paste a single module JSON or array of modules, preview value boxes, and click **Run JSON & Create Module** to register custom modules instantly!
+## Major Features in v4.0
+- **2-Step App -> Action Module Picker (53 Modules across 25 Apps)**: Search **Telegram** (9 actions incl. auto-convert `t.me/c/...` links & auto-ignore `thread_id=1`), **Facebook** (5 actions: Video, Reel, Photo, Text/Link, Get Info), **YouTube** (4 actions: Long Video, Shorts `#Shorts`, Update Video, Comment), **Instagram** (4 actions: Reel, Photo, Story, Carousel), **X**, **LinkedIn**, **Pinterest**, **TikTok**, **Threads**, **Reddit**, **Bluesky**, **WhatsApp Cloud API**, **Discord**, **Slack**, **Personal Gmail / Email**, **AI Models**, **Blogger**, **WordPress**, **Google Sheets**, **Notion**, **Airtable**, **HTTP / File Auto-Detect**, **Router / Switch / Filter / Split / Aggregator / Set Variable / Delay**.
+- **Unlimited Module Reuse**: No module is ever hidden after you use it once — shows an `"Already used Nx"` badge.
+- **Rounded-Square Nodes + Inline Execution**: Make.com / n8n-style `rounded-2xl` module cards! Choosing **Run Existing Data** or **Wait for New Data** runs directly on the canvas (NO popup modal) — **green border all around** on success, **red border all around** on error, with inline output/error viewer.
+- **24/7 Live Webhook Catching**: Catches incoming payloads in Live, Test Listen, and Paused modes with last-5 history switcher (`CustomSelect`) and 1-click `Pick Data (N)`.
+- **Dedicated Alerts Menu (`/alerts`)**: Send failure alerts via **Telegram** and/or **Personal Gmail** using a **16-character Google App Password** (`cloudflare:sockets` SMTPS port 465) or **Gmail Apps Script HTTPS Relay** (plus Resend/Brevo), with **Send Test** buttons!
+- **Full Admin Control**:
+  - **General Settings (`/admin/general`)**: Site Name, Tagline, **Favicon URL + Live Preview (Tab, 16px, 32px, 48px)**, Logo URL, Accent, Default Theme, Maintenance Mode.
+  - **Users & Reg. Limits (`/admin/users`)**: Set **Max Total Registered Users** (`1` = owner only, etc.), Public Signup toggle, Role, Workflow Limit, Block/Unblock, Delete.
+  - **All Workflows (`/admin/workflows`)**, **Module Manager + JSON Auto-Creator (`/admin/modules`)**, **Global Logs + Cleanup (`/admin/logs`)**, **System & Security (`/admin/settings`)** (invite code, allowed email domains, global email provider).
+- **ChunkLoadError Recovery**: Auto-recovery listener, `global-error.tsx`, and `no-store` HTML headers in `middleware.ts`.
+- **100% Custom Dropdowns**: Zero native `<select>` tags anywhere.
 
-## Cloudflare Build & Deploy Settings
+## Cloudflare Workers Setup
 - **Build command**: `npm run build:cf`
 - **Deploy command**: `npx wrangler deploy`
-- **Runtime Secret**: Add `FIREBASE_SERVICE_ACCOUNT_JSON` (paste full downloaded Firebase Service Account `.json` file as Secret under **Workers & Pages → sparkflow → Settings → Variables and Secrets**).
-- Optional: Add `ENCRYPTION_KEY` (64 hex chars) to keep encrypted tokens valid even if you rotate your Service Account key.
-
-## Firebase Console Setup (`sparkflow-6df30`)
-1. Enable **Email/Password** under Authentication → Sign-in method.
-2. Create **Firestore Database** (Production mode).
-3. Publish `firebase/firestore.rules`.
-4. Add composite indexes from `firebase/firestore.indexes.json` (the server also includes automatic fallback if indexes are still building).
-5. Sign up at `/login`, then promote your account in Firestore → `profiles` → your UID doc: set `role` = `"admin"` (`max_workflows` = `null` for unlimited). Logout → Login to see **Admin Control**.
+- **Runtime Secret**: `FIREBASE_SERVICE_ACCOUNT_JSON` (full Firebase Service Account JSON). Optional: `ENCRYPTION_KEY` (64 hex chars).
