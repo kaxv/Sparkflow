@@ -129,6 +129,18 @@ export interface UserAlertSettings {
   email_to?: string;
 }
 
+export type WebhookCaptureMode = 'live' | 'test_listen' | 'paused' | 'manual_test' | 'cloned';
+
+export interface WebhookCaptureRecord {
+  id: string;
+  received_at: string;
+  method: string;
+  mode: WebhookCaptureMode;
+  webhook_type: string;
+  keys: string[];
+  payload: Record<string, unknown>;
+}
+
 export interface Workflow {
   id: string;
   user_id: string;
@@ -141,6 +153,9 @@ export interface Workflow {
   is_listening_test: boolean;
   last_test_payload: Record<string, unknown> | null;
   last_test_received_at: string | null;
+  last_capture_mode?: WebhookCaptureMode | null;
+  captured_count?: number;
+  recent_webhook_payloads?: WebhookCaptureRecord[];
   last_step_outputs?: Record<string, Record<string, unknown>> | null;
   steps: WorkflowStep[];
   alert_config?: WorkflowAlertConfig;
