@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Braces } from 'lucide-react';
 import { getModuleIcon } from '@/lib/icons';
 
@@ -28,6 +28,11 @@ export function VariablePickerPopover({
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
+  const totalCount = useMemo(
+    () => groups.reduce((sum, g) => sum + g.items.length, 0),
+    [groups]
+  );
+
   useEffect(() => {
     if (!open) return;
     function onDocClick(e: MouseEvent) {
@@ -37,14 +42,14 @@ export function VariablePickerPopover({
     return () => document.removeEventListener('mousedown', onDocClick);
   }, [open]);
 
-  if (groups.length === 0) return null;
+  if (groups.length === 0 || totalCount === 0) return null;
 
   return (
     <div ref={rootRef} className="relative inline-block">
       <button
         type="button"
         onClick={() => setOpen((v) => !v)}
-        title="Insert data from previous module"
+        title="Insert caught data from previous module (no code needed)"
         className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-medium transition ${
           open
             ? 'border-indigo-500 bg-indigo-600 text-white'
@@ -52,13 +57,13 @@ export function VariablePickerPopover({
         }`}
       >
         <Braces className="h-3 w-3" />
-        Pick Data
+        Pick Data ({totalCount})
       </button>
 
       {open && (
         <div className="absolute right-0 z-50 mt-1.5 max-h-72 w-72 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
           <p className="px-2 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
-            Data from Previous Modules
+            Caught Data from Previous Modules
           </p>
           <div className="space-y-2.5">
             {groups.map((grp) => {
