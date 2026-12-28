@@ -1,5 +1,5 @@
 'use client';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import {
   ArrowDown,
@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   Radio,
+  RotateCcw,
   Save,
   Trash2,
   X,
@@ -30,6 +31,8 @@ import type {
   ModuleFieldSchema,
   RouterBranch,
   StepTraceEntry,
+  WebhookCaptureMode,
+  WebhookCaptureRecord,
   Workflow,
   WorkflowAlertConfig,
   WorkflowStep,
@@ -41,6 +44,8 @@ import { VariablePickerPopover, type VariableGroup } from './VariablePickerPopov
 function uid(prefix: string) {
   return `${prefix}_${Math.random().toString(36).slice(2, 10)}`;
 }
+
+const META_KEYS = new Set(['raw_body', 'webhook_type', 'method', 'received_at']);
 
 const CONDITION_OPS: { label: string; value: ConditionOperator }[] = [
   { label: 'Equals', value: 'equals' },
@@ -69,6 +74,14 @@ const ALERT_CHANNELS: { label: string; value: AlertChannel; description?: string
   { label: 'Email Alert Only', value: 'email', description: 'Send failure email via Resend/Brevo' },
   { label: 'Both (Telegram + Email)', value: 'both', description: 'Alert on Telegram and Email together' },
 ];
+
+const CAPTURE_MODE_LABEL: Record<string, { label: string; cls: string }> = {
+  live: { label: 'Live 24/7 Caught', cls: 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' },
+  test_listen: { label: 'Test Listen Caught', cls: 'bg-indigo-500/15 text-indigo-600 dark:text-indigo-300' },
+  paused: { label: 'Caught While Paused', cls: 'bg-amber-500/15 text-amber-600 dark:text-amber-300' },
+  manual_test: { label: 'Manual Test Data', cls: 'bg-sky-500/15 text-sky-600 dark:text-sky-300' },
+  cloned: { label: 'Cloned Reference', cls: 'bg-slate-500/15 text-slate-500 dark:text-slate-300' },
+};
 
 function createStepFromModule(mod: ModuleDefinition): WorkflowStep {
   const config: Record<string, string> = {};
@@ -180,6 +193,12 @@ function fieldVisible(field: ModuleFieldSchema, config: Record<string, string>):
   return current === field.show_if.equals;
 }
 
+function formatShortTime(iso: string | null): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleString();
+}
+
 export function WorkflowBuilder({
   modules,
   initialWorkflow,
@@ -190,7 +209,6 @@ export function WorkflowBuilder({
   const router = useRouter();
   const moduleMap = useMemo(() => new Map(modules.map((m) => [m.slug, m])), [modules]);
 
-  // NO default modules on Create Automation! Starts completely empty.
   const [origin, setOrigin] = useState('');
   const [workflowId, setWorkflowId] = useState<string | null>(initialWorkflow?.id ?? null);
   const [webhookId, setWebhookId] = useState<string | null>(initialWorkflow?.webhook_id ?? null);
@@ -213,13 +231,33 @@ export function WorkflowBuilder({
   );
   const [showAlertsPanel, setShowAlertsPanel] = useState(false);
 
+  // Persistent 24/7 caught webhook state
   const [listening, setListening] = useState(initialWorkflow?.is_listening_test ?? false);
   const [testPayload, setTestPayload] = useState<Record<string, unknown> | null>(
     initialWorkflow?.last_test_payload ?? null
   );
+  const [lastReceivedAt, setLastReceivedAt] = useState<string | null>(
+    initialWorkflow?.last_test_received_at ?? null
+  );
+  const [captureMode, setCaptureMode] = useState<WebhookCaptureMode | null>(
+    initialWorkflow?.last_capture_mode ?? null
+  );
+  const [capturedCount, setCapturedCount] = useState<number>(
+    Number(initialWorkflow?.captured_count || (initialWorkflow?.last_test_payload ? 1 : 0))
+  );
+  const [recentCaptures, setRecentCaptures] = useState<WebhookCaptureRecord[]>(
+    initialWorkflow?.recent_webhook_payloads ?? []
+  );
+  const [selectedCaptureId, setSelectedCaptureId] = useState<string>('latest');
+  const [copiedField, setCopiedField] = useState<string | null>(null);
   const [stepOutputs, setStepOutputs] = useState<Record<string, Record<string, unknown>>>(
     initialWorkflow?.last_step_outputs ?? {}
   );
+
+  // Tracks already-seen timestamp so initial mount doesn't spam a toast, while NEW live catches notify immediately
+  const lastSeenTsRef = useRef<string | null>(initialWorkflow?.last_test_received_at ?? null);
+  const wasListeningRef = useRef<boolean>(initialWorkflow?.is_listening_test ?? false);
+
   const [pickerTarget, setPickerTarget] = useState<PickerTarget | null>(null);
   const [expandedMap, setExpandedMap] = useState<Record<string, boolean>>({});
   const [revealMap, setRevealMap] = useState<Record<string, boolean>>({});
@@ -227,6 +265,9 @@ export function WorkflowBuilder({
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState<{ kind: 'info' | 'ok' | 'err'; text: string } | null>(null);
+
+  // Smart choice prompt: "Run Existing Data" vs "Wait for New Data"
+  const [showDataChoiceModal, setShowDataChoiceModal] = useState(false);
 
   // Live Test Runner Modal
   const [showTestModal, setShowTestModal] = useState(false);
@@ -254,9 +295,9 @@ export function WorkflowBuilder({
     setOrigin(window.location.origin);
   }, []);
 
-  // Lazy-load Firestore client listener for Webhook Test Data
+  // ALWAYS-ON Firestore listener (catches 24/7 Live, Paused, AND Test-Listen webhook data in real time!)
   useEffect(() => {
-    if (!workflowId || !listening) return;
+    if (!workflowId) return;
     let active = true;
     let unsub: (() => void) | undefined;
 
@@ -275,24 +316,68 @@ export function WorkflowBuilder({
             if (!active || !snap.exists()) return;
             const data = snap.data() as {
               last_test_payload?: Record<string, unknown> | null;
+              last_test_received_at?: string | null;
+              last_capture_mode?: WebhookCaptureMode | null;
+              captured_count?: number;
+              recent_webhook_payloads?: WebhookCaptureRecord[];
+              last_step_outputs?: Record<string, Record<string, unknown>> | null;
               is_listening_test?: boolean;
             };
-            if (data.last_test_payload && data.is_listening_test === false) {
-              setTestPayload(data.last_test_payload);
-              setTestJsonText(JSON.stringify(data.last_test_payload, null, 2));
-              setListening(false);
-              setNotice({
-                kind: 'ok',
-                text: 'Test payload captured! Ab kisi bhi next module mein "Pick Data" dabakar fields select karein.',
-              });
+
+            if (typeof data.is_listening_test === 'boolean') {
+              setListening(data.is_listening_test);
             }
+            if (typeof data.captured_count === 'number') {
+              setCapturedCount(data.captured_count);
+            }
+            if (Array.isArray(data.recent_webhook_payloads)) {
+              setRecentCaptures(data.recent_webhook_payloads);
+            }
+            if (data.last_step_outputs && typeof data.last_step_outputs === 'object') {
+              setStepOutputs(data.last_step_outputs);
+            }
+
+            if (data.last_test_payload) {
+              const incomingTs = data.last_test_received_at ?? null;
+              const isNewArrival = Boolean(incomingTs && incomingTs !== lastSeenTsRef.current);
+
+              setTestPayload(data.last_test_payload);
+              setLastReceivedAt(incomingTs);
+              setCaptureMode(data.last_capture_mode ?? null);
+
+              if (isNewArrival) {
+                lastSeenTsRef.current = incomingTs;
+                setSelectedCaptureId('latest');
+                setTestJsonText(JSON.stringify(data.last_test_payload, null, 2));
+                const modeText =
+                  data.last_capture_mode === 'test_listen'
+                    ? 'Naya test webhook data catch hua!'
+                    : data.last_capture_mode === 'paused'
+                      ? 'Paused mode mein webhook data catch hua!'
+                      : 'Naya 24/7 live webhook data catch hua!';
+                setNotice({
+                  kind: 'ok',
+                  text: `${modeText} Neeche preview dekhein ya agle module mein "Pick Data" dabakar map karein.`,
+                });
+                if (wasListeningRef.current && data.is_listening_test === false) {
+                  setListening(false);
+                }
+              }
+            } else if (data.last_test_payload === null && data.captured_count === 0) {
+              setTestPayload(null);
+              setLastReceivedAt(null);
+              setCaptureMode(null);
+              lastSeenTsRef.current = null;
+            }
+
+            wasListeningRef.current = Boolean(data.is_listening_test);
           },
           () => {
-            if (active) setNotice({ kind: 'err', text: 'Live test listener error — check Firestore Rules.' });
+            // Silently ignore if Firestore client rules/offline temporarily block listener
           }
         );
       } catch {
-        if (active) setNotice({ kind: 'err', text: 'Browser Firestore listener init failed.' });
+        // Ignore browser lazy-load errors
       }
     })();
 
@@ -300,7 +385,7 @@ export function WorkflowBuilder({
       active = false;
       unsub?.();
     };
-  }, [workflowId, listening]);
+  }, [workflowId]);
 
   const webhookUrl =
     webhookId && origin
@@ -309,7 +394,37 @@ export function WorkflowBuilder({
         ? `/api/webhook/${webhookId}`
         : '';
 
-  // Build VariablePicker groups from all previous modules (live outputs + declared output_fields)
+  const activeCaughtPayload = useMemo(() => {
+    if (selectedCaptureId !== 'latest') {
+      const match = recentCaptures.find((r) => r.id === selectedCaptureId);
+      if (match) return match.payload;
+    }
+    return testPayload;
+  }, [selectedCaptureId, recentCaptures, testPayload]);
+
+  const caughtFieldsPreview = useMemo(() => {
+    if (!activeCaughtPayload) return [];
+    const all = flattenPayloadKeys(activeCaughtPayload);
+    const userFields = all.filter((f) => !META_KEYS.has(f.path.split('.')[0]));
+    return userFields.length > 0 ? userFields : all;
+  }, [activeCaughtPayload]);
+
+  const captureDropdownOptions = useMemo(() => {
+    if (recentCaptures.length === 0) return [];
+    return [
+      {
+        label: `Latest (${formatShortTime(lastReceivedAt) || 'current'})`,
+        value: 'latest',
+        description: `${captureMode || 'caught'} · ${caughtFieldsPreview.length} fields`,
+      },
+      ...recentCaptures.map((r, i) => ({
+        label: `#${i + 1} · ${formatShortTime(r.received_at)}`,
+        value: r.id,
+        description: `${r.method} (${r.mode}) · ${r.keys.slice(0, 4).join(', ')}`,
+      })),
+    ];
+  }, [recentCaptures, lastReceivedAt, captureMode, caughtFieldsPreview.length]);
+
   function getVariableGroupsBefore(targetStepId: string, rootAncestorList: WorkflowStep[] = steps): VariableGroup[] {
     const groups: VariableGroup[] = [];
     let found = false;
@@ -321,11 +436,19 @@ export function WorkflowBuilder({
           return;
         }
         const def = moduleMap.get(s.module_slug);
-        const liveOut = stepOutputs[s.id] || (s.module_slug === 'webhook_trigger' ? testPayload : null);
+        const isTriggerNode =
+          s.module_slug === 'webhook_trigger' ||
+          s.module_slug === 'schedule_trigger' ||
+          s.module_slug === 'manual_trigger';
+        const liveOut = stepOutputs[s.id] || (isTriggerNode ? activeCaughtPayload : null);
         const itemMap = new Map<string, { token: string; label: string; preview?: string; type?: string }>();
 
         if (liveOut) {
-          for (const fk of flattenPayloadKeys(liveOut)) {
+          const flattened = flattenPayloadKeys(liveOut);
+          // Show real caught user fields first, metadata fields after
+          const primary = flattened.filter((fk) => !META_KEYS.has(fk.path.split('.')[0]));
+          const meta = flattened.filter((fk) => META_KEYS.has(fk.path.split('.')[0]));
+          for (const fk of [...primary, ...meta]) {
             itemMap.set(fk.path, {
               token: `{{${fk.path}}}`,
               label: fk.path,
@@ -348,14 +471,18 @@ export function WorkflowBuilder({
         if (itemMap.size > 0) {
           groups.push({
             stepId: s.id,
-            title: s.label || def?.name || s.module_slug,
+            title:
+              s.config?.webhook_name ||
+              s.config?.trigger_name ||
+              s.label ||
+              def?.name ||
+              s.module_slug,
             icon: def?.icon || 'Blocks',
             color: def?.color || '#6366f1',
             items: Array.from(itemMap.values()),
           });
         }
 
-        // Check if target is nested inside a Router branch or Split children
         if (s.branches) {
           for (const br of s.branches) {
             const insideBranch = JSON.stringify(br.steps ?? []).includes(`"${targetStepId}"`);
@@ -465,6 +592,7 @@ export function WorkflowBuilder({
 
   async function saveWorkflow(opts?: {
     enableListening?: boolean;
+    clearCaughtData?: boolean;
     overrideActive?: boolean;
     silentRedirect?: boolean;
   }): Promise<Workflow | null> {
@@ -481,6 +609,7 @@ export function WorkflowBuilder({
       steps,
       alert_config: alertConfig,
       ...(typeof opts?.enableListening === 'boolean' ? { is_listening_test: opts.enableListening } : {}),
+      ...(opts?.clearCaughtData ? { clear_caught_data: true } : {}),
     };
 
     const res = workflowId
@@ -509,11 +638,22 @@ export function WorkflowBuilder({
     if (data.is_active) setPausedReason(null);
     setSteps(data.steps ?? steps);
     if (data.alert_config) setAlertConfig(data.alert_config);
+    if (opts?.clearCaughtData) {
+      setTestPayload(null);
+      setLastReceivedAt(null);
+      setCaptureMode(null);
+      setCapturedCount(0);
+      setRecentCaptures([]);
+      setSelectedCaptureId('latest');
+      lastSeenTsRef.current = null;
+    }
     setNotice({
       kind: opts?.enableListening ? 'info' : 'ok',
       text: opts?.enableListening
-        ? 'Listening for incoming test data on your Webhook URL…'
-        : 'Automation saved & secrets encrypted!',
+        ? 'Naye webhook data ka wait chal raha hai (purana caught data safe hai)...'
+        : opts?.clearCaughtData
+          ? 'Caught webhook data clear ho gaya.'
+          : 'Automation saved & secrets encrypted!',
     });
 
     if (!initialWorkflow && !opts?.silentRedirect && data.id) {
@@ -522,18 +662,72 @@ export function WorkflowBuilder({
     return data;
   }
 
-  async function handleListenTest() {
+  async function startWaitingForNewData() {
+    setShowDataChoiceModal(false);
     setListening(true);
+    wasListeningRef.current = true;
     const saved = await saveWorkflow({ enableListening: true, silentRedirect: true });
-    if (!saved) setListening(false);
+    if (!saved) {
+      setListening(false);
+      wasListeningRef.current = false;
+    }
   }
 
-  async function runLiveTest() {
+  async function cancelWaitingForNewData() {
+    setListening(false);
+    wasListeningRef.current = false;
+    if (workflowId) {
+      await fetch(`/api/workflows/${workflowId}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ is_listening_test: false }),
+      }).catch(() => {});
+    }
+    setNotice({ kind: 'info', text: 'Waiting cancelled. Purana caught data safe hai.' });
+  }
+
+  function handleSmartTestClick() {
+    if (activeCaughtPayload) {
+      setTestJsonText(JSON.stringify(activeCaughtPayload, null, 2));
+      setTestTrace(null);
+      setTestSummary(null);
+      setShowDataChoiceModal(true);
+    } else {
+      setTestTrace(null);
+      setTestSummary(null);
+      setShowTestModal(true);
+    }
+  }
+
+  function handleWebhookListenButtonClick() {
+    if (listening) {
+      void cancelWaitingForNewData();
+      return;
+    }
+    if (activeCaughtPayload) {
+      setTestJsonText(JSON.stringify(activeCaughtPayload, null, 2));
+      setShowDataChoiceModal(true);
+    } else {
+      void startWaitingForNewData();
+    }
+  }
+
+  async function runExistingDataNow(useDirectPayload?: Record<string, unknown>) {
+    setShowDataChoiceModal(false);
+    const chosen = useDirectPayload ?? activeCaughtPayload;
+    if (chosen) {
+      setTestJsonText(JSON.stringify(chosen, null, 2));
+    }
+    setShowTestModal(true);
+    await runLiveTest(chosen ? JSON.stringify(chosen, null, 2) : testJsonText);
+  }
+
+  async function runLiveTest(overrideJsonText?: string) {
     const saved = await saveWorkflow({ silentRedirect: true });
     if (!saved) return;
     let payload: Record<string, unknown> = {};
     try {
-      payload = JSON.parse(testJsonText || '{}') as Record<string, unknown>;
+      payload = JSON.parse((overrideJsonText ?? testJsonText) || '{}') as Record<string, unknown>;
     } catch {
       setTestSummary('Invalid JSON syntax in Test Payload box.');
       return;
@@ -560,7 +754,7 @@ export function WorkflowBuilder({
     if (data.stepOutputs) setStepOutputs(data.stepOutputs);
     setTestSummary(
       res.ok
-        ? `Live Test Passed (${data.durationMs ?? 0} ms)! Real module outputs are now loaded into "Pick Data".`
+        ? `Live Test Passed (${data.durationMs ?? 0} ms)! Sabhi module outputs "Pick Data" mein load ho chuke hain.`
         : `Failed at ${data.failedStepLabel || 'module'}: ${data.errorMessage || 'Error'}`
     );
   }
@@ -591,7 +785,15 @@ export function WorkflowBuilder({
     const val = step.config?.[field.key] ?? '';
     const revealKey = `${step.id}-${field.key}`;
     const revealed = Boolean(revealMap[revealKey]);
-    const supportsDataPick = ['text', 'textarea', 'url', 'variable_mapper', 'key_value', 'json', 'number'].includes(field.type);
+    const supportsDataPick = [
+      'text',
+      'textarea',
+      'url',
+      'variable_mapper',
+      'key_value',
+      'json',
+      'number',
+    ].includes(field.type);
 
     return (
       <div key={field.key} className="space-y-1">
@@ -627,7 +829,11 @@ export function WorkflowBuilder({
         ) : field.type === 'multi_select' ? (
           <CustomMultiSelect
             values={(() => {
-              try { return val ? (JSON.parse(val) as string[]) : []; } catch { return []; }
+              try {
+                return val ? (JSON.parse(val) as string[]) : [];
+              } catch {
+                return [];
+              }
             })()}
             onChange={(arr) => updateStepConfig(step.id, field.key, JSON.stringify(arr))}
             options={field.options ?? []}
@@ -707,6 +913,7 @@ export function WorkflowBuilder({
     const isRouter = step.module_slug === 'flow_router' || step.module_slug === 'flow_switch';
     const isSplit = step.module_slug === 'flow_split_iterator';
     const varGroups = getVariableGroupsBefore(step.id);
+    const modeMeta = captureMode ? CAPTURE_MODE_LABEL[captureMode] : null;
 
     return (
       <div key={step.id} className="w-full">
@@ -730,10 +937,17 @@ export function WorkflowBuilder({
               >
                 <Icon className="h-3.5 w-3.5" />
               </div>
-              <div className="min-w-0">
-                <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-                  Step {index + 1} · {def?.category || 'module'}
-                </p>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">
+                    Step {index + 1} · {def?.category || 'module'}
+                  </p>
+                  {isTrigger && activeCaughtPayload && (
+                    <span className="rounded-full bg-emerald-500/15 px-1.5 py-0.5 text-[9px] font-semibold text-emerald-600 dark:text-emerald-400">
+                      {capturedCount > 0 ? `${capturedCount} caught` : 'Data Ready'}
+                    </span>
+                  )}
+                </div>
                 <p className="truncate text-xs font-semibold text-slate-800 dark:text-slate-100">
                   {step.config?.webhook_name || step.config?.trigger_name || def?.name || step.label}
                 </p>
@@ -769,9 +983,7 @@ export function WorkflowBuilder({
               )}
               <button
                 type="button"
-                onClick={() =>
-                  setSteps((prev) => removeStepInTree(prev, step.id))
-                }
+                onClick={() => setSteps((prev) => removeStepInTree(prev, step.id))}
                 className="rounded p-1 text-rose-500 hover:bg-rose-50 dark:hover:bg-rose-950/30"
                 title="Remove Module"
               >
@@ -787,15 +999,27 @@ export function WorkflowBuilder({
                 .filter((field) => fieldVisible(field, step.config ?? {}))
                 .map((field) => renderField(step, field, varGroups))}
 
-              {/* Webhook Endpoint Box (Live Continuous Listener + Test Capture) */}
+              {/* Webhook Endpoint + 24/7 Live Caught Data Inspector */}
               {(step.module_slug === 'webhook_trigger' || step.module_slug === 'schedule_trigger') && (
-                <div className="space-y-2.5 rounded-lg border border-dashed border-indigo-400/50 bg-indigo-50/50 p-3 dark:bg-indigo-950/20">
-                  <div className="flex items-center justify-between">
+                <div className="space-y-3 rounded-lg border border-dashed border-indigo-400/50 bg-indigo-50/50 p-3 dark:bg-indigo-950/20">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
                     <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
                       Unique Webhook Endpoint URL
                     </span>
-                    <span className="rounded bg-indigo-500/15 px-1.5 py-0.5 text-[10px] font-medium text-indigo-600 dark:text-indigo-300">
-                      {isActive ? 'Live Listening' : 'Save & Activate to Listen'}
+                    <span
+                      className={`rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                        listening
+                          ? 'bg-amber-500/20 text-amber-600 dark:text-amber-300 animate-pulse'
+                          : isActive
+                            ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                            : 'bg-slate-500/15 text-slate-500 dark:text-slate-400'
+                      }`}
+                    >
+                      {listening
+                        ? 'Waiting for New Data...'
+                        : isActive
+                          ? '24/7 Live & Catching'
+                          : 'Paused (Still Catching Data)'}
                     </span>
                   </div>
 
@@ -825,24 +1049,123 @@ export function WorkflowBuilder({
                     </p>
                   )}
 
-                  <button
-                    type="button"
-                    onClick={() => void handleListenTest()}
-                    disabled={saving}
-                    className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
-                      listening
-                        ? 'bg-amber-500 text-white animate-pulse'
-                        : 'bg-indigo-600 text-white hover:bg-indigo-700'
-                    }`}
-                  >
-                    <Radio className="h-3 w-3" />
-                    {listening ? 'Waiting for incoming POST/GET…' : 'Listen for Test Data'}
-                  </button>
+                  {/* Action Buttons */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleWebhookListenButtonClick}
+                      disabled={saving}
+                      className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-[11px] font-semibold transition ${
+                        listening
+                          ? 'bg-amber-500 text-white hover:bg-amber-600'
+                          : 'bg-indigo-600 text-white hover:bg-indigo-700'
+                      }`}
+                    >
+                      <Radio className={`h-3 w-3 ${listening ? 'animate-pulse' : ''}`} />
+                      {listening
+                        ? 'Cancel Waiting'
+                        : activeCaughtPayload
+                          ? 'Test / Re-listen Webhook'
+                          : 'Listen for Test Data'}
+                    </button>
 
-                  {testPayload && (
-                    <pre className="max-h-32 overflow-auto rounded-lg bg-slate-950 p-2.5 text-[10px] text-emerald-300">
-                      {JSON.stringify(testPayload, null, 2)}
-                    </pre>
+                    {activeCaughtPayload && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => void runExistingDataNow(activeCaughtPayload)}
+                          className="inline-flex items-center gap-1 rounded-lg border border-emerald-500/40 bg-emerald-500/10 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-500/20 dark:text-emerald-300"
+                        >
+                          <Play className="h-3 w-3" />
+                          Run Existing Data
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => void saveWorkflow({ clearCaughtData: true, silentRedirect: true })}
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-[11px] text-slate-500 hover:text-rose-500 dark:border-slate-700"
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Clear
+                        </button>
+                      </>
+                    )}
+                  </div>
+
+                  {/* Caught Data Display & History Switcher */}
+                  {activeCaughtPayload ? (
+                    <div className="space-y-2 rounded-lg border border-emerald-500/30 bg-white/80 p-2.5 dark:bg-slate-950/80">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-[10px] font-bold uppercase tracking-wide text-emerald-600 dark:text-emerald-400">
+                            Caught Webhook Data
+                          </span>
+                          {modeMeta && (
+                            <span className={`rounded-full px-2 py-0.5 text-[9px] font-semibold ${modeMeta.cls}`}>
+                              {modeMeta.label}
+                            </span>
+                          )}
+                          {lastReceivedAt && (
+                            <span className="text-[10px] text-slate-400">
+                              {formatShortTime(lastReceivedAt)}
+                            </span>
+                          )}
+                        </div>
+                        {captureDropdownOptions.length > 1 && (
+                          <div className="w-52">
+                            <CustomSelect
+                              compact
+                              value={selectedCaptureId}
+                              onChange={setSelectedCaptureId}
+                              options={captureDropdownOptions}
+                              placeholder="Select caught payload"
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Caught Fields Pills (1-click copy {{field}} — no coding!) */}
+                      {caughtFieldsPreview.length > 0 && (
+                        <div className="space-y-1">
+                          <p className="text-[10px] text-slate-500">
+                            Agle module mein seedha <b>Pick Data</b> dabayein, ya kisi pill par click karke variable copy karein:
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {caughtFieldsPreview.slice(0, 18).map((f) => {
+                              const tok = `{{${f.path}}}`;
+                              const isCopied = copiedField === f.path;
+                              return (
+                                <button
+                                  key={f.path}
+                                  type="button"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(tok);
+                                    setCopiedField(f.path);
+                                    setTimeout(() => setCopiedField(null), 1200);
+                                  }}
+                                  title={`${f.path}: ${f.preview}`}
+                                  className="inline-flex max-w-full items-center gap-1 rounded-md border border-indigo-500/25 bg-indigo-500/10 px-2 py-0.5 text-[10px] font-mono text-indigo-700 hover:bg-indigo-500/20 dark:text-indigo-300"
+                                >
+                                  <span className="font-semibold">{isCopied ? 'Copied!' : f.path}</span>
+                                  {!isCopied && f.preview && (
+                                    <span className="max-w-[120px] truncate text-slate-400">
+                                      = {f.preview}
+                                    </span>
+                                  )}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-2.5 text-[10px] text-emerald-300">
+                        {JSON.stringify(activeCaughtPayload, null, 2)}
+                      </pre>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">
+                      Abhi koi request catch nahi hui hai. Upar wala Webhook URL copy karke request bhejein — data yahan real-time mein automatically show ho jayega (chahe workflow Live ho ya Paused).
+                    </p>
                   )}
                 </div>
               )}
@@ -981,7 +1304,6 @@ export function WorkflowBuilder({
                           </div>
                         )}
 
-                        {/* Steps inside this Router branch */}
                         <div className="space-y-2 border-t border-slate-200 pt-2 dark:border-slate-800">
                           {(br.steps ?? []).map((bStep, bIdx) =>
                             renderStepNode(bStep, bIdx, br.steps, {
@@ -1092,7 +1414,7 @@ export function WorkflowBuilder({
           <button
             type="button"
             disabled={steps.length === 0}
-            onClick={() => setShowTestModal(true)}
+            onClick={handleSmartTestClick}
             className="inline-flex items-center gap-1 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-2.5 py-1.5 text-xs font-medium text-indigo-600 hover:bg-indigo-500/20 disabled:opacity-40 dark:text-indigo-300"
           >
             <Play className="h-3.5 w-3.5" />
@@ -1256,7 +1578,7 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* BLANK CANVAS STATE (Zero default modules!) */}
+      {/* BLANK CANVAS STATE */}
       {steps.length === 0 ? (
         <div className="flex flex-col items-center justify-center rounded-2xl border-2 border-dashed border-slate-300 bg-white/70 px-6 py-16 text-center dark:border-slate-700 dark:bg-slate-900/50">
           <button
@@ -1303,7 +1625,6 @@ export function WorkflowBuilder({
             </div>
           ))}
 
-          {/* Bottom Add Icon Button */}
           <div className="flex flex-col items-center pt-1">
             <div className="h-5 w-0.5 bg-slate-300 dark:bg-slate-700" />
             <button
@@ -1333,6 +1654,94 @@ export function WorkflowBuilder({
         />
       )}
 
+      {/* Existing Data vs Wait for New Data Choice Modal */}
+      {showDataChoiceModal && activeCaughtPayload && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3 backdrop-blur-[1px]">
+          <div className="w-full max-w-lg space-y-4 rounded-2xl border border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-bold">Webhook Data Already Caught!</h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Webhook ne data catch kar rakha hai ({formatShortTime(lastReceivedAt) || 'latest'}). Aap test kaise chalana chahte hain?
+                </p>
+              </div>
+              <button type="button" onClick={() => setShowDataChoiceModal(false)}>
+                <X className="h-4 w-4 text-slate-400" />
+              </button>
+            </div>
+
+            {captureDropdownOptions.length > 1 && (
+              <div>
+                <label className="mb-1 block text-[11px] font-medium text-slate-500">
+                  Kaun sa caught payload use karein?
+                </label>
+                <CustomSelect
+                  compact
+                  value={selectedCaptureId}
+                  onChange={setSelectedCaptureId}
+                  options={captureDropdownOptions}
+                />
+              </div>
+            )}
+
+            <pre className="max-h-36 overflow-auto rounded-lg bg-slate-950 p-2.5 text-[10px] text-emerald-300">
+              {JSON.stringify(activeCaughtPayload, null, 2)}
+            </pre>
+
+            <div className="grid gap-2.5 sm:grid-cols-2">
+              <button
+                type="button"
+                onClick={() => void runExistingDataNow(activeCaughtPayload)}
+                className="flex flex-col items-start rounded-xl border border-emerald-500/40 bg-emerald-500/10 p-3 text-left transition hover:bg-emerald-500/20"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+                  <Play className="h-3.5 w-3.5" />
+                  Run Existing Data
+                </span>
+                <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Isi caught payload ke saath sabhi modules turant test run karein.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void startWaitingForNewData()}
+                className="flex flex-col items-start rounded-xl border border-indigo-500/40 bg-indigo-500/10 p-3 text-left transition hover:bg-indigo-500/20"
+              >
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-700 dark:text-indigo-300">
+                  <Radio className="h-3.5 w-3.5" />
+                  Wait for New Data
+                </span>
+                <span className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
+                  Purana data safe rahega; agli incoming request catch hote hi update hoga.
+                </span>
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3 dark:border-slate-800">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowDataChoiceModal(false);
+                  setTestJsonText(JSON.stringify(activeCaughtPayload, null, 2));
+                  setShowTestModal(true);
+                }}
+                className="text-xs font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+              >
+                Edit JSON Before Running →
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowDataChoiceModal(false)}
+                className="rounded-lg border px-3 py-1.5 text-xs dark:border-slate-700"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Live Test Runner Modal */}
       {showTestModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
@@ -1342,7 +1751,20 @@ export function WorkflowBuilder({
               <button type="button" onClick={() => setShowTestModal(false)}><X className="h-4 w-4" /></button>
             </div>
             <div>
-              <label className="mb-1 block text-[11px] font-medium text-slate-500">Test Input JSON Payload</label>
+              <div className="mb-1 flex items-center justify-between">
+                <label className="text-[11px] font-medium text-slate-500">Test Input JSON Payload</label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setShowTestModal(false);
+                    void startWaitingForNewData();
+                  }}
+                  className="inline-flex items-center gap-1 text-[11px] font-medium text-indigo-600 hover:underline dark:text-indigo-400"
+                >
+                  <Radio className="h-3 w-3" />
+                  Wait for New Webhook Data
+                </button>
+              </div>
               <textarea
                 rows={6}
                 value={testJsonText}
