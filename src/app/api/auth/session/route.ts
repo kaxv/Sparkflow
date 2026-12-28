@@ -9,38 +9,20 @@ export const dynamic = 'force-dynamic';
 
 function getSafeErrorHint(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
-
-  if (
-    raw.includes('Missing Firebase server credentials') ||
-    raw.includes('Missing FIREBASE_CLIENT_EMAIL')
-  ) {
-    return 'Cloudflare Worker Runtime Secret missing. FIREBASE_SERVICE_ACCOUNT_JSON add karein (aur check karein ki GitHub par 1-secret patch updated hai).';
+  if (raw.includes('Missing Firebase server credentials') || raw.includes('Missing FIREBASE_CLIENT_EMAIL')) {
+    return 'Cloudflare Worker Runtime Secret missing. Add FIREBASE_SERVICE_ACCOUNT_JSON.';
   }
   if (raw.includes('not valid JSON')) {
-    return 'FIREBASE_SERVICE_ACCOUNT_JSON valid JSON nahi hai. Downloaded .json file ko bina edit kiye paste karein.';
+    return 'FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON.';
   }
   if (raw.includes('project_id')) {
-    return 'Service Account JSON ka project_id sparkflow-6df30 se match nahi kar raha.';
+    return 'Service Account JSON project_id does not match sparkflow-6df30.';
   }
   if (raw.includes('database (default) does not exist') || raw.includes('NOT_FOUND')) {
-    return 'Firestore (default) database abhi create nahi hua hai. Firebase Console -> Firestore Database -> Create database karein.';
-  }
-  if (raw.includes('has not been used in project') || raw.includes('disabled')) {
-    return 'Cloud Firestore API disabled hai. Firebase Console mein Firestore database create/enable karein.';
+    return 'Firestore (default) database is not created yet in Firebase Console.';
   }
   if (raw.includes('PERMISSION_DENIED') || raw.includes('403')) {
-    return 'Service Account ko Firestore access permission nahi hai (PERMISSION_DENIED).';
-  }
-  if (raw.includes('ENCRYPTION_KEY')) {
-    return 'ENCRYPTION_KEY missing ya invalid format (64 hex chars required).';
-  }
-  if (
-    raw.includes('jwt-bearer') ||
-    raw.includes('Invalid JWT') ||
-    raw.includes('invalid_grant') ||
-    raw.includes('atob')
-  ) {
-    return 'Service Account private_key invalid ya corrupt hai. Nayi JSON key download karke paste karein.';
+    return 'Service Account lacks Firestore permission.';
   }
   return raw.slice(0, 220);
 }
@@ -100,19 +82,8 @@ export async function POST(req: NextRequest) {
     });
     return res;
   } catch (err) {
-    console.error('[auth/session] Firestore/Auth error:', err);
-    const hint = getSafeErrorHint(err);
-    const flags = [
-      `SA_JSON=${Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_JSON?.trim())}`,
-      `EMAIL=${Boolean(process.env.FIREBASE_CLIENT_EMAIL?.trim())}`,
-      `KEY=${Boolean(process.env.FIREBASE_PRIVATE_KEY?.trim())}`,
-      `ENC=${Boolean(process.env.ENCRYPTION_KEY?.trim())}`,
-    ].join(', ');
-
-    return NextResponse.json(
-      { error: `${hint} [${flags}]` },
-      { status: 500 }
-    );
+    console.error('[auth/session] error:', err);
+    return NextResponse.json({ error: getSafeErrorHint(err) }, { status: 500 });
   }
 }
 
