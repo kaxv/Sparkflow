@@ -530,7 +530,7 @@ async function executeSingleStep(
 
     let cachedBlob: Blob | null = null;
     let sizeBytes = contentLength;
-    let magicBytes = new Uint8Array(0);
+    let magicBytes: Uint8Array = new Uint8Array(0);
     if (contentLength <= DIRECT_UPLOAD_THRESHOLD) {
       const dl = await readStreamBounded(res.body, Math.min(state.maxBytes, MAX_BUFFERED_RAM_BYTES));
       sizeBytes = dl.sizeBytes;
