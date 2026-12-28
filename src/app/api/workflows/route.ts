@@ -1,10 +1,15 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
+import { generateWebhookId } from '@/lib/crypto';
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsCount, fsCreateDoc, fsQuery, fsSetDoc } from '@/lib/firebase/firestore-rest';
-import { generateWebhookId } from '@/lib/crypto';
-import { encryptWorkflowSteps, maskWorkflowSteps } from '@/lib/workflow-secrets';
-import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
+import {
+  encryptAlertConfig,
+  encryptWorkflowSteps,
+  maskAlertConfig,
+  maskWorkflowSteps,
+} from '@/lib/workflow-secrets';
+import type { ModuleDefinition, Workflow, WorkflowAlertConfig, WorkflowStep } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,13 +30,12 @@ export async function GET(req: NextRequest) {
   if (status === 'paused') filters.push({ field: 'is_active', op: 'EQUAL', value: false });
 
   await ensureSeedData();
-  const [modules] = await Promise.all([fsQuery<ModuleDefinition>('module_definitions')]);
+  const modules = await fsQuery<ModuleDefinition>('module_definitions');
 
   let items: Workflow[] = [];
   let total = 0;
 
   if (search) {
-    // Firestore has no native case-insensitive substring query; filter user-scoped slice
     const all = await fsQuery<Workflow>('workflows', {
       where: filters,
       orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
@@ -57,6 +61,7 @@ export async function GET(req: NextRequest) {
   const masked = items.map((wf) => ({
     ...wf,
     steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
+    alert_config: maskAlertConfig(wf.alert_config),
   }));
 
   return NextResponse.json({ items: masked, total, page, limit });
@@ -81,34 +86,45 @@ export async function POST(req: NextRequest) {
 
   const body = (await req.json()) as {
     name?: string;
+    description?: string;
     is_active?: boolean;
     is_listening_test?: boolean;
     steps?: WorkflowStep[];
+    alert_config?: WorkflowAlertConfig;
   };
 
   if (!body.name?.trim()) {
-    return NextResponse.json({ error: 'Workflow name is required.' }, { status: 400 });
+    return NextResponse.json({ error: 'Automation name is required.' }, { status: 400 });
   }
 
   await ensureSeedData();
   const modules = await fsQuery<ModuleDefinition>('module_definitions');
   const encryptedSteps = await encryptWorkflowSteps(body.steps ?? [], modules);
+  const encryptedAlert = await encryptAlertConfig(body.alert_config, undefined);
+  const triggerStep = encryptedSteps.find((s) => s.module_slug === 'webhook_trigger');
   const now = new Date().toISOString();
 
   const created = await fsCreateDoc<Workflow>('workflows', {
     user_id: user.userId,
     name: body.name.trim(),
+    description: (body.description || '').trim(),
     webhook_id: generateWebhookId(),
-    webhook_secret: null,
-    is_active: body.is_active ?? true,
+    webhook_type: triggerStep?.config?.webhook_type || 'custom_json',
+    webhook_secret: triggerStep?.config?.webhook_secret || null,
+    is_active: body.is_active ?? false,
     is_listening_test: body.is_listening_test ?? false,
     last_test_payload: null,
     last_test_received_at: null,
+    last_step_outputs: null,
     steps: encryptedSteps,
+    alert_config: encryptedAlert,
     total_runs: 0,
     success_runs: 0,
     failed_runs: 0,
     total_bytes_transferred: 0,
+    last_error: null,
+    last_run_at: null,
+    paused_reason: null,
     created_at: now,
     updated_at: now,
   });
@@ -124,6 +140,7 @@ export async function POST(req: NextRequest) {
     {
       ...created,
       steps: maskWorkflowSteps((created.steps ?? []) as WorkflowStep[], modules),
+      alert_config: maskAlertConfig(created.alert_config),
     },
     { status: 201 }
   );
