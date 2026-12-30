@@ -31,8 +31,6 @@ export async function DELETE(req: NextRequest) {
     const ts = r.created_at ? new Date(r.created_at).getTime() : 0;
     return days === 0 || (ts > 0 && ts < cutoffMs);
   });
-  await fsBatchCommit(
-    toDelete.map((r) => ({ type: 'delete' as const, path: `execution_logs/${r.id}` }))
-  );
+  await fsBatchCommit(toDelete.map((r) => ({ type: 'delete' as const, path: `execution_logs/${r.id}` })));
   return NextResponse.json({ ok: true, deleted: toDelete.length });
 }
