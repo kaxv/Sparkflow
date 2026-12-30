@@ -26,7 +26,14 @@ export function DashboardClient({
   initialLogs: ExecutionLog[];
   initialStats: MonthlyDashboardStats;
 }) {
-  const { quota, openCreateScenarioModal } = useWorkspace();
+  const { isAdmin, activeWorkspace, openCreateScenarioModal } = useWorkspace();
+const quota = {
+  isUnlimited: isAdmin,
+  opsUsed: activeWorkspace.operationsUsed ?? 0,
+  remainingCredits: isAdmin
+    ? null
+    : Math.max(0, (activeWorkspace.operationsLimit ?? 0) - (activeWorkspace.operationsUsed ?? 0)),
+};
   const [stats, setStats] = useState<MonthlyDashboardStats>(initialStats);
   const [logs, setLogs] = useState<ExecutionLog[]>(initialLogs);
   const [refreshing, setRefreshing] = useState(false);
