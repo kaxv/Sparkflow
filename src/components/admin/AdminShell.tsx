@@ -188,7 +188,7 @@ function AdminShellInner({ children }: { children: ReactNode }) {
               {!compact && (
                 <div className="min-w-0">
                   <p className="truncate text-sm font-extrabold tracking-tight">{siteName}</p>
-                  <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.2 text-[9px] font-black uppercase tracking-widest text-amber-400">
+                  <span className="inline-block rounded bg-amber-500/20 px-1.5 py-0.5 text-[9px] font-black uppercase tracking-widest text-amber-400">
                     SUPER ADMIN
                   </span>
                 </div>
