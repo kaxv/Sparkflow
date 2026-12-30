@@ -5,7 +5,7 @@ import type { ModuleDefinition, SystemSettings } from '../types';
 
 export const DEFAULT_SETTINGS: SystemSettings = {
   site_name: 'Sparkflow',
-  site_tagline: 'Codeless Workflow Automation Platform',
+  site_tagline: 'Visual Workflow Automation Platform',
   favicon_url: '',
   logo_url: '',
   accent_color: 'indigo',
@@ -31,6 +31,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   seeded_modules_v3: true,
   seeded_modules_v4: true,
   seeded_modules_v5: true,
+  seeded_modules_v6: true,
 };
 
 let isolateBootstrapped = false;
@@ -55,10 +56,9 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
     return freshSettings;
   }
 
-  if (!existing.seeded_modules_v5) {
+  if (!existing.seeded_modules_v6) {
     const existingModules = await fsQuery<ModuleDefinition>('module_definitions', { limit: 500 });
     const existingIds = new Set(existingModules.map((d) => d.id));
-
     const writes: FsBatchWrite[] = CORE_MODULE_CATALOG.map((m) =>
       existingIds.has(m.slug)
         ? {
@@ -80,7 +80,6 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
             data: { ...m, created_at: now, updated_at: now },
           }
     );
-
     writes.push({
       type: 'update',
       path: 'system_settings/global',
@@ -89,21 +88,14 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
         seeded_modules_v3: true,
         seeded_modules_v4: true,
         seeded_modules_v5: true,
+        seeded_modules_v6: true,
         updated_at: now,
       },
-      mask: ['seeded_modules_v1', 'seeded_modules_v3', 'seeded_modules_v4', 'seeded_modules_v5', 'updated_at'],
+      mask: ['seeded_modules_v1', 'seeded_modules_v3', 'seeded_modules_v4', 'seeded_modules_v5', 'seeded_modules_v6', 'updated_at'],
     });
-
     await fsBatchCommit(writes);
     isolateBootstrapped = true;
-    return {
-      ...existing,
-      seeded_modules_v1: true,
-      seeded_modules_v3: true,
-      seeded_modules_v4: true,
-      seeded_modules_v5: true,
-      updated_at: now,
-    };
+    return { ...existing, seeded_modules_v1: true, seeded_modules_v3: true, seeded_modules_v4: true, seeded_modules_v5: true, seeded_modules_v6: true, updated_at: now };
   }
 
   isolateBootstrapped = true;
@@ -113,9 +105,7 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
 export async function ensureSeedData(): Promise<void> {
   if (isolateBootstrapped) return;
   if (!inFlightSeed) {
-    inFlightSeed = runSeedCheck().finally(() => {
-      inFlightSeed = null;
-    });
+    inFlightSeed = runSeedCheck().finally(() => { inFlightSeed = null; });
   }
   await inFlightSeed;
 }
@@ -123,9 +113,7 @@ export async function ensureSeedData(): Promise<void> {
 export const getSystemSettings = cache(async (): Promise<SystemSettings> => {
   if (!isolateBootstrapped) {
     if (!inFlightSeed) {
-      inFlightSeed = runSeedCheck().finally(() => {
-        inFlightSeed = null;
-      });
+      inFlightSeed = runSeedCheck().finally(() => { inFlightSeed = null; });
     }
     const seededDoc = await inFlightSeed;
     return seededDoc ? { ...DEFAULT_SETTINGS, ...seededDoc } : DEFAULT_SETTINGS;
