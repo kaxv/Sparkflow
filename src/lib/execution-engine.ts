@@ -513,9 +513,7 @@ async function executeSingleStep(
   const slug = step.module_slug;
 
   const extra = await executeExtraModule({ step, workflowId: state.workflowId, ctx });
-  if (extra.handled) {
-    return { output: extra.output ?? {}, stopBranch: extra.stopBranch };
-  }
+  if (extra.handled) return { output: extra.output ?? {}, stopBranch: extra.stopBranch };
 
   if (slug === 'webhook_trigger' || slug === 'schedule_trigger' || slug === 'manual_trigger') {
     return { output: { ...state.payload } };
@@ -1284,24 +1282,14 @@ async function executeStepList(steps: WorkflowStep[], state: ExecState, branchLa
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     if (step.disabled) {
-      state.trace.push({
-        step_id: step.id,
-        module_slug: step.module_slug,
-        label: step.label,
-        branch_label: branchLabel,
-        status: 'skipped',
-        duration_ms: 0,
-        attempts: 0,
-      });
+      state.trace.push({ step_id: step.id, module_slug: step.module_slug, label: step.label, branch_label: branchLabel, status: 'skipped', duration_ms: 0, attempts: 0 });
       continue;
     }
-
-    const maxRetries = Math.max(0, Math.min(3, Number(step.retry_count || 0)));
+    const maxRetries = Math.max(0, Math.min(3, Number(step.retry_count || (step.error_strategy === 'retry' ? 2 : 0))));
     const stepStart = Date.now();
     let attempt = 0;
     let lastError = '';
     let succeeded = false;
-
     while (attempt <= maxRetries) {
       attempt += 1;
       try {
@@ -1309,43 +1297,28 @@ async function executeStepList(steps: WorkflowStep[], state: ExecState, branchLa
         state.stepsMap[step.id] = res.output;
         state.flat = { ...state.flat, ...res.output };
         state.trace.push({
-          step_id: step.id,
-          module_slug: step.module_slug,
-          label: step.label,
-          branch_label: branchLabel,
-          status: 'success',
-          duration_ms: Date.now() - stepStart,
-          attempts: attempt,
-          output: res.output,
+          step_id: step.id, module_slug: step.module_slug, label: step.label, branch_label: branchLabel,
+          status: 'success', duration_ms: Date.now() - stepStart, attempts: attempt,
+          input: { ...step.config }, output: res.output,
         });
         succeeded = true;
         if (res.stopBranch || res.consumedSiblings) return;
         break;
       } catch (err) {
         lastError = err instanceof Error ? err.message : String(err);
-        if (attempt <= maxRetries) {
-          await new Promise((r) => setTimeout(r, attempt * 500));
-        }
+        if (attempt <= maxRetries) await new Promise((r) => setTimeout(r, attempt * 500));
       }
     }
-
     if (!succeeded) {
       state.trace.push({
-        step_id: step.id,
-        module_slug: step.module_slug,
-        label: step.label,
-        branch_label: branchLabel,
-        status: 'failed',
-        duration_ms: Date.now() - stepStart,
-        attempts: attempt,
-        error: lastError,
+        step_id: step.id, module_slug: step.module_slug, label: step.label, branch_label: branchLabel,
+        status: 'failed', duration_ms: Date.now() - stepStart, attempts: attempt,
+        input: { ...step.config }, error: lastError,
       });
-
-      if (step.continue_on_error) {
+      if (step.continue_on_error || step.error_strategy === 'ignore' || step.error_strategy === 'resume') {
         state.flat = { ...state.flat, last_step_error: lastError, failed_step_label: step.label };
         continue;
       }
-
       const wrapped = new Error(lastError) as Error & { stepLabel?: string };
       wrapped.stepLabel = branchLabel ? `${branchLabel} -> ${step.label}` : step.label;
       throw wrapped;
