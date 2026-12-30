@@ -456,57 +456,31 @@ export async function fsIncrementWorkflowStats(
   if (!res.ok) throw new Error(await parseErrorMessage(res));
 }
 export type FsBatchWrite =
-  | {
-      type: 'set';
-      path: string;
-      data: Record<string, unknown>;
-    }
-  | {
-      type: 'update';
-      path: string;
-      data: Record<string, unknown>;
-      mask?: string[];
-    }
-  | {
-      type: 'delete';
-      path: string;
-    };
+  | { type: 'set'; path: string; data: Record<string, unknown>; }
+  | { type: 'update'; path: string; data: Record<string, unknown>; mask?: string[]; }
+  | { type: 'delete'; path: string; };
 
 const MAX_BATCH_WRITES = 450;
 
 export async function fsBatchCommit(writes: FsBatchWrite[]): Promise<void> {
   if (writes.length === 0) return;
-
   for (let i = 0; i < writes.length; i += MAX_BATCH_WRITES) {
     const chunk = writes.slice(i, i + MAX_BATCH_WRITES);
     const payloadWrites = chunk
       .map((w) => {
         const name = `${DB_ROOT}/${encodeDocPath(w.path)}`;
-        if (w.type === 'delete') {
-          return { delete: name };
-        }
+        if (w.type === 'delete') return { delete: name };
         if (w.type === 'update') {
-          const fieldPaths = (w.mask ?? Object.keys(w.data)).filter(
-            (k) => w.data[k] !== undefined
-          );
+          const fieldPaths = (w.mask ?? Object.keys(w.data)).filter((k) => w.data[k] !== undefined);
           if (fieldPaths.length === 0) return null;
           const filteredData: Record<string, unknown> = {};
-          for (const k of fieldPaths) {
-            filteredData[k] = w.data[k];
-          }
-          return {
-            update: { name, fields: encodeFields(filteredData) },
-            updateMask: { fieldPaths },
-          };
+          for (const k of fieldPaths) filteredData[k] = w.data[k];
+          return { update: { name, fields: encodeFields(filteredData) }, updateMask: { fieldPaths } };
         }
-        return {
-          update: { name, fields: encodeFields(w.data) },
-        };
+        return { update: { name, fields: encodeFields(w.data) } };
       })
       .filter((item) => item !== null);
-
     if (payloadWrites.length === 0) continue;
-
     const res = await fsFetch(`${BASE_URL}:commit`, {
       method: 'POST',
       body: JSON.stringify({ writes: payloadWrites }),
