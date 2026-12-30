@@ -1,20 +1,27 @@
-# Sparkflow v7.0 — Enterprise Workflow Automation Platform + Super Admin Panel
+# Sparkflow v8.0 — Real-Time Dashboard, Monthly Auto-Cleanup & Z+ IP Security
 
-Built on **Next.js 15**, **TypeScript**, **Tailwind CSS**, **Firebase (Auth + Cloud Firestore)**, and **Cloudflare Workers** (`@opennextjs/cloudflare`).
+## Included Features
+1. **100% Real-Time User Dashboard (`/dashboard`)**
+   - Live Firestore `onSnapshot` sync (zero dummy data).
+   - Exact **MB Data Transfer** calculation for the current month (`YYYY-MM`) across all automation scenarios.
+   - Live counts: **Active**, **Paused**, **Failed (24h & total)**, **Total Runs**.
+   - Auto-updating trend chart built purely from real `execution_logs`.
 
-## Super Admin Panel (`/admin/*` — Strictly Admin-Only)
-Isolated behind `role === 'admin'` in `src/app/(app)/admin/layout.tsx`, `src/middleware.ts`, and every `/api/admin/**` route, rendered with its own `AdminShell` (`SUPER ADMIN` badge, distinct from the User Panel). All original admin pages and options are preserved without deletion.
+2. **Automatic Monthly Reset & Old Data Deletion (`/api/cron/monthly-reset`)**
+   - Aggregates monthly MB transfer & ops usage per user.
+   - Automatically deletes `execution_logs` from previous months (`< YYYY-MM-01T00:00:00.000Z`).
+   - Can be triggered daily via **cron-job.org** or **Cloudflare Cron Trigger**.
 
-### 6 Core Menu Groups (22 Screens)
-1. **Overview & Monitoring:** Admin Dashboard (`/admin`), System Health & Queues with read-only env/secret presence check & connector diagnostics (`/admin/health`), Global Execution Logs with strict secret masking & slide-over inspector (`/admin/logs`).
-2. **Users & Limits:** User Management with registration cap, manual verify, force logout, bonus ops, audited impersonation & user drawer (`/admin/users`), Workspaces/Teams (`/admin/workspaces`), All Workflows (`/admin/workflows`), Quotas & Auto-Pause Rules (`/admin/quotas`).
-3. **Integrations & Content:** Apps & Module Registry with JSON import, Beta/Maintenance toggles & diagnostics (`/admin/modules`), Global OAuth & Credentials (`/admin/oauth`), Templates Library CMS with blueprint validator (`/admin/templates`), App Requests (`/admin/app-requests`).
-4. **Billing & Monetization:** Plans & Pricing (`/admin/plans`), Transactions & Invoices with refunds & PDF view (`/admin/transactions`), Coupons & Promo Codes (`/admin/coupons`).
-5. **Communications & Support:** Notifications & Broadcasts (`/admin/broadcasts`), Support Tickets linked to failed runs (`/admin/tickets`), CMS & SEO Settings (`/admin/cms`).
-6. **Settings & Security:** General Settings & Branding with Favicon live preview & Maintenance mode (`/admin/general`), System, Registration & Global Email (`/admin/settings`), Internal Admin Roles RBAC (`/admin/roles`), Security & Abuse Control / SSRF (`/admin/security`), Feature Flags (`/admin/feature-flags`), Immutable Admin Audit Logs (`/admin/audit-logs`).
+3. **Z+ Login Security & Automatic IP Blocking**
+   - Tracks failed login attempts & suspicious activity per IP in Firestore (`ip_attempts`, `blocked_ips`, `security_events`).
+   - Auto-blocks any IP after 5 failed attempts in 15 minutes (or instant block on brute-force/injection attempts).
+   - Checked in `src/middleware.ts` and `POST /api/auth/session`.
+   - Admin can view & unblock IPs in `/admin/security`.
 
-## Cloudflare Workers Deploy
-- **Build command:** `npm run build:cf`
-- **Deploy command:** `npx wrangler deploy`
-- **Runtime Secret:** `FIREBASE_SERVICE_ACCOUNT_JSON` (optional: `ENCRYPTION_KEY`, 64 hex chars).
-- **Firestore Rules & Indexes:** Deploy `firebase/firestore.rules` (includes `admin_audit_logs` admin-read-only rule) and `firebase/firestore.indexes.json`.
+4. **Zero Dummy Data (User + Admin + Members)**
+   - `admin-seed.ts` and `workspace-seed.ts` have zero fake `SEED_*` records.
+   - Real Team Members API (`/api/admin/members`) reads directly from Firestore `profiles`.
+
+5. **Direct Token Storage Mode (`src/lib/token-mode.ts`)**
+   - Includes a configurable `ENCRYPT_TOKENS=false` option as requested so API keys/tokens are stored directly in Firestore without `enc:v1:` wrapping (protected by strict Firestore rules + Admin-only access + IP blocking).
+   - **Security Note:** Keeping tokens unencrypted is risky if database access is ever exposed; you can re-enable encryption anytime by setting `ENCRYPT_TOKENS=true`.
