@@ -5,13 +5,9 @@ function collectExistingSteps(steps: WorkflowStep[] = [], map = new Map<string, 
   for (const s of steps) {
     map.set(s.id, s);
     if (Array.isArray(s.branches)) {
-      for (const br of s.branches) {
-        collectExistingSteps(br.steps ?? [], map);
-      }
+      for (const br of s.branches) collectExistingSteps(br.steps ?? [], map);
     }
-    if (Array.isArray(s.children)) {
-      collectExistingSteps(s.children, map);
-    }
+    if (Array.isArray(s.children)) collectExistingSteps(s.children, map);
   }
   return map;
 }
@@ -35,9 +31,7 @@ async function encryptStepTree(
       const def = moduleMap.get(step.module_slug);
       const oldStep = existingMap.get(step.id);
       const secretKeys = new Set(
-        (def?.config_schema ?? [])
-          .filter((f) => f.type === 'password_encrypted')
-          .map((f) => f.key)
+        (def?.config_schema ?? []).filter((f) => f.type === 'password_encrypted').map((f) => f.key)
       );
 
       const cleanConfig: Record<string, string> = {};
@@ -57,18 +51,21 @@ async function encryptStepTree(
         }
       }
 
+      const pos = sanitizePosition(step.position);
       const out: WorkflowStep = {
         id: step.id,
         module_slug: step.module_slug,
         label: step.label || def?.name || step.module_slug,
         config: cleanConfig,
         disabled: Boolean(step.disabled),
-        ...(sanitizePosition(step.position) ? { position: sanitizePosition(step.position) } : {}),
+        ...(pos ? { position: pos } : {}),
         ...(typeof step.note === 'string' && step.note.trim() ? { note: step.note.trim().slice(0, 500) } : {}),
         ...(typeof step.retry_count === 'number'
           ? { retry_count: Math.max(0, Math.min(3, Math.round(step.retry_count))) }
           : {}),
         ...(step.continue_on_error ? { continue_on_error: true } : {}),
+        ...(step.error_strategy ? { error_strategy: step.error_strategy } : {}),
+        ...(step.connection_id ? { connection_id: step.connection_id } : {}),
       };
 
       if (Array.isArray(step.branches)) {
@@ -90,7 +87,6 @@ async function encryptStepTree(
       if (Array.isArray(step.children)) {
         out.children = await encryptStepTree(step.children, moduleMap, existingMap);
       }
-
       return out;
     })
   );
@@ -106,22 +102,16 @@ export async function encryptWorkflowSteps(
   return encryptStepTree(steps, moduleMap, existingMap);
 }
 
-function maskStepTree(
-  steps: WorkflowStep[],
-  moduleMap: Map<string, ModuleDefinition>
-): WorkflowStep[] {
+function maskStepTree(steps: WorkflowStep[], moduleMap: Map<string, ModuleDefinition>): WorkflowStep[] {
   return steps.map((step) => {
     const def = moduleMap.get(step.module_slug);
     const secretKeys = new Set(
-      (def?.config_schema ?? [])
-        .filter((f) => f.type === 'password_encrypted')
-        .map((f) => f.key)
+      (def?.config_schema ?? []).filter((f) => f.type === 'password_encrypted').map((f) => f.key)
     );
     const maskedConfig: Record<string, string> = {};
     for (const [key, val] of Object.entries(step.config ?? {})) {
       maskedConfig[key] = secretKeys.has(key) && val ? MASK_TOKEN : val;
     }
-
     const out: WorkflowStep = { ...step, config: maskedConfig };
     if (Array.isArray(step.branches)) {
       out.branches = step.branches.map((br) => ({
@@ -136,10 +126,7 @@ function maskStepTree(
   });
 }
 
-export function maskWorkflowSteps(
-  steps: WorkflowStep[],
-  modules: ModuleDefinition[]
-): WorkflowStep[] {
+export function maskWorkflowSteps(steps: WorkflowStep[], modules: ModuleDefinition[]): WorkflowStep[] {
   const moduleMap = new Map(modules.map((m) => [m.slug, m]));
   return maskStepTree(steps, moduleMap);
 }
@@ -157,7 +144,6 @@ export async function encryptAlertConfig(
     email_to: (incoming?.email_to ?? '').trim(),
     telegram_bot_token: '',
   };
-
   const rawTok = (incoming?.telegram_bot_token ?? '').trim();
   const oldTok = existing?.telegram_bot_token;
   if (!rawTok || rawTok === MASK_TOKEN) {
@@ -167,7 +153,6 @@ export async function encryptAlertConfig(
   } else {
     base.telegram_bot_token = await encrypt(rawTok);
   }
-
   return base;
 }
 
