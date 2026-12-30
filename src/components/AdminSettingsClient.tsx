@@ -1,9 +1,11 @@
 'use client';
 import { useEffect, useState } from 'react';
 import { Save } from 'lucide-react';
+import { useAdmin } from './admin/AdminProvider';
 import { CustomSelect } from './CustomSelect';
 
 export function AdminSettingsClient() {
+  const { recordAudit, pushToast } = useAdmin();
   const [allowSignups, setAllowSignups] = useState(true);
   const [maxUsers, setMaxUsers] = useState('');
   const [currentUserCount, setCurrentUserCount] = useState(0);
@@ -68,6 +70,10 @@ export function AdminSettingsClient() {
       }),
     });
     setMsg(res.ok ? 'System & security settings saved!' : 'Failed (Admin only).');
+    if (res.ok) {
+      recordAudit('system_settings.saved', 'system_settings/global', null, { allowSignups, maxUsers: maxUsers || 'Unlimited', emailProvider });
+      pushToast('success', 'System & Security Settings Saved');
+    }
   }
 
   return (
