@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
 import { encrypt, isEncrypted, MASK_TOKEN } from '@/lib/crypto';
 import { getSystemSettings } from '@/lib/firebase/bootstrap';
-import { fsCount, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
+import { fsCount, fsCreateDoc, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
 import type { SystemSettings } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -41,8 +41,8 @@ export async function PATCH(req: NextRequest) {
 
   const existing = await getSystemSettings();
   const body = (await req.json()) as Partial<SystemSettings>;
-
   const updates: Record<string, unknown> = { updated_at: new Date().toISOString() };
+
   if ('site_name' in body) updates.site_name = String(body.site_name || 'Sparkflow').trim();
   if ('site_tagline' in body) updates.site_tagline = String(body.site_tagline || '').trim();
   if ('favicon_url' in body) updates.favicon_url = String(body.favicon_url || '').trim();
@@ -52,6 +52,18 @@ export async function PATCH(req: NextRequest) {
   if ('support_email' in body) updates.support_email = String(body.support_email || '').trim();
   if ('footer_text' in body) updates.footer_text = String(body.footer_text || '').trim();
   if ('maintenance_mode' in body) updates.maintenance_mode = Boolean(body.maintenance_mode);
+  if ('maintenance_message' in body) updates.maintenance_message = String(body.maintenance_message || '').slice(0, 500);
+  if ('default_currency' in body) updates.default_currency = body.default_currency === 'USD' ? 'USD' : 'INR';
+  if ('default_timezone' in body) updates.default_timezone = String(body.default_timezone || 'Asia/Kolkata').trim();
+  if ('signup_mode' in body && ['open', 'invite_only', 'closed'].includes(String(body.signup_mode))) {
+    updates.signup_mode = body.signup_mode;
+    updates.allow_public_signups = body.signup_mode !== 'closed';
+    updates.invite_code_required = body.signup_mode === 'invite_only';
+  }
+  if ('global_cron_paused' in body) updates.global_cron_paused = Boolean(body.global_cron_paused);
+  if ('active_incident' in body) updates.active_incident = Boolean(body.active_incident);
+  if ('active_incident_note' in body) updates.active_incident_note = String(body.active_incident_note || '').slice(0, 300);
+  if ('auto_pause_threshold' in body) updates.auto_pause_threshold = Math.max(1, Math.min(20, Number(body.auto_pause_threshold || 3)));
   if ('allow_public_signups' in body) updates.allow_public_signups = Boolean(body.allow_public_signups);
   if ('max_registered_users' in body) {
     const v = body.max_registered_users;
@@ -67,9 +79,7 @@ export async function PATCH(req: NextRequest) {
   }
   if ('default_auto_pause_on_failure' in body) updates.default_auto_pause_on_failure = Boolean(body.default_auto_pause_on_failure);
   if ('email_provider' in body) {
-    updates.email_provider = ['gmail', 'gmail_relay', 'resend', 'brevo'].includes(String(body.email_provider))
-      ? body.email_provider
-      : 'none';
+    updates.email_provider = ['gmail', 'gmail_relay', 'resend', 'brevo'].includes(String(body.email_provider)) ? body.email_provider : 'none';
   }
   if ('gmail_user' in body) updates.gmail_user = String(body.gmail_user || '').trim();
   if ('gmail_relay_url' in body) updates.gmail_relay_url = String(body.gmail_relay_url || '').trim();
@@ -78,5 +88,17 @@ export async function PATCH(req: NextRequest) {
   if ('email_api_key' in body) updates.email_api_key = await encryptSecret(body.email_api_key, existing.email_api_key);
 
   const updated = await fsUpdateDoc<SystemSettings>('system_settings/global', updates);
+
+  await fsCreateDoc('admin_audit_logs', {
+    timestamp: new Date().toISOString(),
+    admin_user: user.email,
+    admin_role: 'super_admin',
+    action_type: 'settings.updated',
+    target_resource: 'system_settings/global',
+    before: { maintenance_mode: existing.maintenance_mode, global_cron_paused: existing.global_cron_paused, allow_public_signups: existing.allow_public_signups },
+    after: { keys_updated: Object.keys(updates).filter((k) => !k.includes('password') && !k.includes('api_key')) },
+    ip_address: req.headers.get('cf-connecting-ip') || 'server',
+  }).catch(() => {});
+
   return NextResponse.json(maskSystem(updated));
 }
