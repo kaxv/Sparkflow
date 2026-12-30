@@ -2,18 +2,11 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { dispatchFailureAlert } from '@/lib/alerts';
 import { decrypt, hmacSha256Hex, isEncrypted, safeCompare } from '@/lib/crypto';
 import { executeWorkflow } from '@/lib/execution-engine';
-import {
-  fsCreateDoc,
-  fsIncrementWorkflowStats,
-  fsQuery,
-  fsSetDoc,
-  fsUpdateDoc,
-} from '@/lib/firebase/firestore-rest';
-import type { WebhookCaptureMode, WebhookCaptureRecord, Workflow } from '@/lib/types';
+import { fsCreateDoc, fsIncrementWorkflowStats, fsQuery, fsSetDoc, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
+import type { ManagedWebhook, WebhookCaptureMode, WebhookCaptureRecord, Workflow } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
-
-const MAX_RECENT_CAPTURES = 5;
+const MAX_RECENT_CAPTURES = 10;
 const META_KEYS = new Set(['raw_body', 'webhook_type', 'method', 'received_at']);
 
 function trimForStorage(value: unknown, maxStr = 600, maxDepth = 3): unknown {
@@ -82,6 +75,8 @@ async function persistCaughtWebhook(params: {
       is_listening_test: clearListening ? false : Boolean(workflow.is_listening_test),
       last_test_payload: storedPayload,
       last_test_received_at: now,
+      saved_test_payload: workflow.saved_payload_pinned ? workflow.saved_test_payload ?? null : null,
+      saved_payload_pinned: Boolean(workflow.saved_payload_pinned),
       last_capture_mode: mode,
       captured_count: nextCount,
       recent_webhook_payloads: recent,
@@ -95,9 +90,11 @@ async function persistCaughtWebhook(params: {
 async function parseIncomingPayload(req: NextRequest, webhookType: string): Promise<{ payload: Record<string, unknown>; rawText: string }> {
   const queryParams: Record<string, string> = {};
   req.nextUrl.searchParams.forEach((v, k) => { queryParams[k] = v; });
-
   if (req.method === 'GET' || webhookType === 'query_params') {
-    return { payload: { ...queryParams, webhook_type: webhookType, method: req.method, received_at: new Date().toISOString() }, rawText: JSON.stringify(queryParams) };
+    return {
+      payload: { ...queryParams, webhook_type: webhookType, method: req.method, received_at: new Date().toISOString() },
+      rawText: JSON.stringify(queryParams),
+    };
   }
   const ct = (req.headers.get('content-type') || '').toLowerCase();
   if (webhookType === 'form_data' || ct.includes('multipart/form-data') || ct.includes('application/x-www-form-urlencoded')) {
@@ -125,17 +122,84 @@ async function parseIncomingPayload(req: NextRequest, webhookType: string): Prom
 
 async function handleWebhook(req: NextRequest, context: { params: Promise<{ id: string }> }) {
   const startedAt = Date.now();
-  const { id: webhookId } = await context.params;
-  const matches = await fsQuery<Workflow>('workflows', { where: [{ field: 'webhook_id', op: 'EQUAL', value: webhookId }], limit: 1 });
-  if (matches.length === 0) return NextResponse.json({ ok: false, error: 'Webhook endpoint not found.' }, { status: 404 });
+  const { id: webhookToken } = await context.params;
+  const now = new Date().toISOString();
 
-  const workflow = matches[0];
+  const managedMatches = await fsQuery<ManagedWebhook>('webhooks', {
+    where: [{ field: 'endpoint_token', op: 'EQUAL', value: webhookToken }],
+    limit: 1,
+  }).catch(() => [] as ManagedWebhook[]);
+
+  const managedHook: ManagedWebhook | null = managedMatches[0] ?? null;
+  let wfMatches: Workflow[] = [];
+
+  if (managedHook) {
+    const parsedM = await parseIncomingPayload(req, managedHook.webhook_type || 'custom_json');
+    if (managedHook.ip_allowlist?.trim()) {
+      const allowedIps = managedHook.ip_allowlist.split(',').map((s) => s.trim()).filter(Boolean);
+      const srcIp = req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '';
+      if (allowedIps.length > 0 && srcIp && !allowedIps.includes(srcIp)) {
+        return NextResponse.json({ ok: false, error: 'Source IP blocked by allowlist.' }, { status: 403 });
+      }
+    }
+    if (managedHook.auth_header_name?.trim() && managedHook.auth_header_value?.trim()) {
+      const actual = req.headers.get(managedHook.auth_header_name.trim()) || '';
+      if (!safeCompare(actual, managedHook.auth_header_value.trim())) {
+        return NextResponse.json({ ok: false, error: 'Invalid auth header.' }, { status: 401 });
+      }
+    }
+    const stored = (trimForStorage(parsedM.payload, 4000, 5) ?? {}) as Record<string, unknown>;
+    const queue = buildSafeRecentList(managedHook.queue, {
+      now, method: req.method, mode: managedHook.is_detecting ? 'test_listen' : 'live',
+      webhookType: managedHook.webhook_type || 'custom_json', payload: parsedM.payload,
+    });
+    const nextCount = Number(managedHook.captured_count || 0) + 1;
+    await fsUpdateDoc(`webhooks/${managedHook.id}`, {
+      last_payload: stored,
+      last_received_at: now,
+      queue,
+      captured_count: nextCount,
+      is_detecting: false,
+      updated_at: now,
+    });
+
+    if (managedHook.linked_workflow_id) {
+      wfMatches = await fsQuery<Workflow>('workflows', {
+        where: [{ field: 'webhook_ref_id', op: 'EQUAL', value: managedHook.id }],
+        limit: 10,
+      }).catch(() => [] as Workflow[]);
+    }
+
+    if (wfMatches.length === 0) {
+      return NextResponse.json({
+        ok: true,
+        webhook_name: managedHook.name,
+        mode: managedHook.is_detecting ? 'detected' : 'queued',
+        captured_count: nextCount,
+        received_at: now,
+      });
+    }
+  } else {
+    wfMatches = await fsQuery<Workflow>('workflows', {
+      where: [{ field: 'webhook_id', op: 'EQUAL', value: webhookToken }],
+      limit: 1,
+    });
+  }
+
+  if (wfMatches.length === 0) {
+    return NextResponse.json({ ok: false, error: 'Webhook endpoint not found.' }, { status: 404 });
+  }
+
+  const workflow = wfMatches[0];
   const triggerStep = (workflow.steps ?? []).find((s) => s.module_slug === 'webhook_trigger');
-  const webhookType = triggerStep?.config?.webhook_type || workflow.webhook_type || 'custom_json';
+  const webhookType = managedHook?.webhook_type || triggerStep?.config?.webhook_type || workflow.webhook_type || 'custom_json';
 
   let parsed: { payload: Record<string, unknown>; rawText: string };
-  try { parsed = await parseIncomingPayload(req, webhookType); }
-  catch (err) { return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : 'Invalid payload.' }, { status: 400 }); }
+  try {
+    parsed = await parseIncomingPayload(req, webhookType);
+  } catch (err) {
+    return NextResponse.json({ ok: false, error: err instanceof Error ? err.message : 'Invalid payload.' }, { status: 400 });
+  }
 
   const encSecret = triggerStep?.config?.webhook_secret || workflow.webhook_secret || '';
   if ((webhookType === 'signed_secret' || (encSecret && isEncrypted(encSecret))) && encSecret && isEncrypted(encSecret)) {
@@ -147,19 +211,19 @@ async function handleWebhook(req: NextRequest, context: { params: Promise<{ id: 
     if (!valid) return NextResponse.json({ ok: false, error: 'Invalid webhook signature / secret.' }, { status: 401 });
   }
 
-  const now = new Date().toISOString();
-
   if (workflow.is_listening_test) {
     const saved = await persistCaughtWebhook({ workflow, payload: parsed.payload, method: req.method, webhookType, mode: 'test_listen', now, clearListening: true });
-    return NextResponse.json({ ok: true, mode: 'test_capture', webhook_type: webhookType, captured_count: saved.nextCount });
+    return NextResponse.json({ ok: true, mode: 'detected', webhook_type: webhookType, captured_count: saved.nextCount });
   }
 
   if (!workflow.is_active) {
     const saved = await persistCaughtWebhook({ workflow, payload: parsed.payload, method: req.method, webhookType, mode: 'paused', now, clearListening: false });
     await fsCreateDoc('execution_logs', {
       workflow_id: workflow.id, user_id: workflow.user_id, workflow_name: workflow.name,
-      status: 'skipped', file_size_bytes: 0, error_message: workflow.paused_reason || 'Workflow paused — payload caught.',
-      fb_video_id: null, duration_ms: Date.now() - startedAt, metadata: { caught: true, captured_count: saved.nextCount }, created_at: now,
+      status: 'skipped', file_size_bytes: 0,
+      error_message: workflow.paused_reason || 'Scenario paused — payload caught automatically.',
+      fb_video_id: null, duration_ms: Date.now() - startedAt,
+      metadata: { caught: true, captured_count: saved.nextCount }, created_at: now,
     });
     return NextResponse.json({ ok: true, skipped: true, caught: true, captured_count: saved.nextCount });
   }
@@ -174,7 +238,8 @@ async function handleWebhook(req: NextRequest, context: { params: Promise<{ id: 
         workflow_id: workflow.id, user_id: workflow.user_id, workflow_name: workflow.name,
         status: 'success', file_size_bytes: outcome.bytesTransferred, error_message: null,
         fb_video_id: outcome.fbVideoId, duration_ms: outcome.durationMs,
-        metadata: { webhook_type: webhookType, steps_run: outcome.trace.length, captured_count: caught.nextCount }, created_at: finishedAt,
+        metadata: { webhook_type: webhookType, steps_run: outcome.trace.length, trace: outcome.trace.slice(0, 25), captured_count: caught.nextCount },
+        created_at: finishedAt,
       }),
       fsIncrementWorkflowStats(workflow.id, true, outcome.bytesTransferred),
       fsUpdateDoc(`workflows/${workflow.id}`, { last_run_at: finishedAt, last_error: null, last_step_outputs: outcome.stepOutputs, updated_at: finishedAt }),
@@ -192,24 +257,23 @@ async function handleWebhook(req: NextRequest, context: { params: Promise<{ id: 
   const autoPause = workflow.alert_config?.auto_pause_on_failure !== false;
   const errMsg = outcome.errorMessage || 'Unknown workflow error';
   const failedLabel = outcome.failedStepLabel || 'Unknown Module';
-
   await fsUpdateDoc(`workflows/${workflow.id}`, {
     ...(autoPause ? { is_active: false, paused_reason: `Auto-paused after failure in ${failedLabel}: ${errMsg.slice(0, 200)}` } : {}),
     last_error: errMsg.slice(0, 500), last_step_outputs: outcome.stepOutputs, last_run_at: finishedAt, updated_at: finishedAt,
   });
   await fsUpdateDoc(`workflow_test_listeners/${workflow.id}`, { last_step_outputs: outcome.stepOutputs, updated_at: finishedAt }).catch(() => {});
-
   const alertResult = await dispatchFailureAlert({ workflow, failedStepLabel: failedLabel, errorMessage: errMsg, autoPaused: autoPause, originUrl: req.nextUrl.origin });
   await Promise.all([
     fsCreateDoc('execution_logs', {
       workflow_id: workflow.id, user_id: workflow.user_id, workflow_name: workflow.name,
       status: 'failed', file_size_bytes: outcome.bytesTransferred,
-      error_message: `[${failedLabel}] ${errMsg}`.slice(0, 1000), fb_video_id: null, duration_ms: outcome.durationMs,
-      metadata: { webhook_type: webhookType, auto_paused: autoPause, alert_result: alertResult, caught: true }, created_at: finishedAt,
+      error_message: `[${failedLabel}] ${errMsg}`.slice(0, 1000),
+      fb_video_id: null, duration_ms: outcome.durationMs,
+      metadata: { webhook_type: webhookType, auto_paused: autoPause, alert_result: alertResult, trace: outcome.trace.slice(0, 25), caught: true },
+      created_at: finishedAt,
     }),
     fsIncrementWorkflowStats(workflow.id, false, 0),
   ]);
-
   return NextResponse.json({ ok: false, status: 'failed', failed_step: failedLabel, error: errMsg, auto_paused: autoPause, alerts: alertResult }, { status: 500 });
 }
 
