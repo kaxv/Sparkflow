@@ -1,37 +1,57 @@
-import { notFound, redirect } from 'next/navigation';
+import { redirect } from 'next/navigation';
 import { getSessionProfile } from '@/lib/auth';
 import { ensureSeedData } from '@/lib/firebase/bootstrap';
 import { fsGetDoc, fsQuery } from '@/lib/firebase/firestore-rest';
 import { maskAlertConfig, maskWorkflowSteps } from '@/lib/workflow-secrets';
 import { WorkflowBuilder } from '@/components/WorkflowBuilder';
 import { PageErrorBanner } from '@/components/PageErrorBanner';
-import type { ModuleDefinition, Profile, Workflow, WorkflowStep } from '@/lib/types';
+import type { ModuleDefinition, Workflow, WorkflowStep } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export default async function EditWorkflowPage({ params }: { params: Promise<{ id: string }> }) {
+export default async function EditScenarioPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  let session: { userId: string; profile: Profile } | null = null;
-  let wf: Workflow | null = null;
-  let modules: ModuleDefinition[] = [];
+  let session = null;
   let loadError: string | null = null;
+  let workflow: Workflow | null = null;
+  let modules: ModuleDefinition[] = [];
 
-  try { session = await getSessionProfile(); } catch (err) { loadError = err instanceof Error ? err.message : String(err); }
-  if (loadError) return <PageErrorBanner title="Workflow Session Error" message={loadError} />;
+  try {
+    session = await getSessionProfile();
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : String(err);
+  }
+
+  if (loadError) return <PageErrorBanner title="Scenario Session Error" message={loadError} />;
   if (!session) redirect('/login');
 
   try {
     await ensureSeedData();
-    const [wfRes, modRes] = await Promise.all([
+    const [wf, modRows] = await Promise.all([
       fsGetDoc<Workflow>(`workflows/${id}`),
-      fsQuery<ModuleDefinition>('module_definitions', { orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }] }),
+      fsQuery<ModuleDefinition>('module_definitions', {
+        where: [{ field: 'is_active', op: 'EQUAL', value: true }],
+        orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
+      }),
     ]);
-    wf = wfRes; modules = modRes;
-  } catch (err) { loadError = err instanceof Error ? err.message : String(err); }
+    modules = modRows;
+    if (wf && (wf.user_id === session.userId || session.profile.role === 'admin')) {
+      workflow = {
+        ...wf,
+        steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules),
+        unlinked_steps: maskWorkflowSteps((wf.unlinked_steps ?? []) as WorkflowStep[], modules),
+        alert_config: maskAlertConfig(wf.alert_config),
+      };
+    } else {
+      loadError = 'Scenario not found or access denied.';
+    }
+  } catch (err) {
+    loadError = err instanceof Error ? err.message : String(err);
+  }
 
-  if (loadError) return <PageErrorBanner title="Could not load workflow" message={loadError} />;
-  if (!wf || wf.user_id !== session.userId) notFound();
+  if (loadError || !workflow) {
+    return <PageErrorBanner title="Could not load scenario" message={loadError || 'Scenario not found.'} />;
+  }
 
-  const maskedWf: Workflow = { ...wf, steps: maskWorkflowSteps((wf.steps ?? []) as WorkflowStep[], modules), alert_config: maskAlertConfig(wf.alert_config) };
-  return <WorkflowBuilder modules={modules.filter((m) => m.is_active)} initialWorkflow={maskedWf} />;
+  return <WorkflowBuilder modules={modules} initialWorkflow={workflow} />;
 }
