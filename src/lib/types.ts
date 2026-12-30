@@ -261,6 +261,11 @@ export interface Profile {
   workspace_role?: 'owner' | 'admin' | 'member' | 'viewer';
   max_workflows: number | null;
   is_blocked?: boolean;
+  account_status?: 'active' | 'suspended' | 'banned' | 'pending';
+  email_verified?: boolean;
+  force_logout_at?: string;
+  bonus_operations?: number;
+  admin_notes?: string;
   alert_settings?: UserAlertSettings;
   created_at: string;
 }
@@ -275,6 +280,14 @@ export interface SystemSettings {
   support_email?: string;
   footer_text?: string;
   maintenance_mode?: boolean;
+  maintenance_message?: string;
+  default_currency?: 'INR' | 'USD';
+  default_timezone?: string;
+  signup_mode?: 'open' | 'invite_only' | 'closed';
+  global_cron_paused?: boolean;
+  active_incident?: boolean;
+  active_incident_note?: string;
+  auto_pause_threshold?: number;
   allow_public_signups: boolean;
   max_registered_users?: number | null;
   invite_code_required?: boolean;
