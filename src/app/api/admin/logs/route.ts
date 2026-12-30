@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
+import { maskSecretString, maskSensitiveData } from '@/lib/admin-mask';
 import { fsBatchCommit, fsQuery } from '@/lib/firebase/firestore-rest';
 import type { ExecutionLog } from '@/lib/types';
 
@@ -14,9 +15,16 @@ export async function GET(req: NextRequest) {
   const rows = await fsQuery<ExecutionLog>('execution_logs', {
     ...(status !== 'all' ? { where: [{ field: 'status', op: 'EQUAL', value: status }] } : {}),
     orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
-    limit: 200,
+    limit: 250,
   });
-  return NextResponse.json(rows);
+
+  const masked = rows.map((row) => ({
+    ...row,
+    error_message: row.error_message ? maskSecretString(row.error_message) : null,
+    metadata: row.metadata ? maskSensitiveData(row.metadata) : undefined,
+  }));
+
+  return NextResponse.json(masked);
 }
 
 export async function DELETE(req: NextRequest) {
@@ -31,6 +39,7 @@ export async function DELETE(req: NextRequest) {
     const ts = r.created_at ? new Date(r.created_at).getTime() : 0;
     return days === 0 || (ts > 0 && ts < cutoffMs);
   });
+
   await fsBatchCommit(toDelete.map((r) => ({ type: 'delete' as const, path: `execution_logs/${r.id}` })));
   return NextResponse.json({ ok: true, deleted: toDelete.length });
 }
