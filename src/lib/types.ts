@@ -110,6 +110,8 @@ export interface RouterBranch {
   steps: WorkflowStep[];
 }
 
+export type ErrorHandlerStrategy = 'stop' | 'ignore' | 'resume' | 'rollback' | 'retry';
+
 export interface WorkflowStep {
   id: string;
   module_slug: string;
@@ -120,6 +122,8 @@ export interface WorkflowStep {
   note?: string;
   retry_count?: number;
   continue_on_error?: boolean;
+  error_strategy?: ErrorHandlerStrategy;
+  connection_id?: string;
   branches?: RouterBranch[];
   children?: WorkflowStep[];
 }
@@ -164,23 +168,65 @@ export interface WebhookCaptureRecord {
   payload: Record<string, unknown>;
 }
 
+export interface ManagedWebhook {
+  id: string;
+  user_id: string;
+  name: string;
+  kind: 'webhook' | 'mailhook';
+  webhook_type: string;
+  endpoint_token: string;
+  linked_workflow_id?: string | null;
+  linked_workflow_name?: string | null;
+  is_detecting: boolean;
+  ip_allowlist?: string;
+  json_passthrough?: boolean;
+  auth_header_name?: string;
+  auth_header_value?: string;
+  last_payload: Record<string, unknown> | null;
+  last_received_at: string | null;
+  saved_payload: Record<string, unknown> | null;
+  saved_at: string | null;
+  saved_pinned: boolean;
+  queue: WebhookCaptureRecord[];
+  captured_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ScenarioSettings {
+  max_errors: number;
+  sequential_processing: boolean;
+  data_retention_days: number;
+  allow_incomplete_storage: boolean;
+}
+
 export interface Workflow {
   id: string;
   user_id: string;
   name: string;
   description?: string;
+  purpose?: string;
+  folder_id?: string | null;
+  schedule?: string;
   webhook_id: string;
+  webhook_ref_id?: string | null;
   webhook_type?: string;
   webhook_secret?: string | null;
   is_active: boolean;
+  is_draft?: boolean;
   is_listening_test: boolean;
   last_test_payload: Record<string, unknown> | null;
   last_test_received_at: string | null;
+  saved_test_payload?: Record<string, unknown> | null;
+  saved_payload_pinned?: boolean;
+  saved_payload_at?: string | null;
   last_capture_mode?: WebhookCaptureMode | null;
   captured_count?: number;
   recent_webhook_payloads?: WebhookCaptureRecord[];
   last_step_outputs?: Record<string, Record<string, unknown>> | null;
   steps: WorkflowStep[];
+  unlinked_steps?: WorkflowStep[];
+  settings?: ScenarioSettings;
   alert_config?: WorkflowAlertConfig;
   total_runs: number;
   success_runs: number;
@@ -198,7 +244,7 @@ export interface ExecutionLog {
   workflow_id: string | null;
   user_id: string;
   workflow_name: string;
-  status: 'success' | 'failed' | 'skipped';
+  status: 'success' | 'failed' | 'skipped' | 'warning' | 'running';
   file_size_bytes: number;
   error_message: string | null;
   fb_video_id: string | null;
@@ -212,6 +258,7 @@ export interface Profile {
   email: string;
   full_name: string | null;
   role: 'user' | 'admin';
+  workspace_role?: 'owner' | 'admin' | 'member' | 'viewer';
   max_workflows: number | null;
   is_blocked?: boolean;
   alert_settings?: UserAlertSettings;
@@ -246,6 +293,7 @@ export interface SystemSettings {
   seeded_modules_v3?: boolean;
   seeded_modules_v4?: boolean;
   seeded_modules_v5?: boolean;
+  seeded_modules_v6?: boolean;
   updated_at?: string;
 }
 
@@ -272,6 +320,7 @@ export interface StepTraceEntry {
   status: 'success' | 'failed' | 'skipped';
   duration_ms: number;
   attempts?: number;
+  input?: Record<string, unknown>;
   output?: Record<string, unknown>;
   error?: string;
 }
