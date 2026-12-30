@@ -1,3 +1,4 @@
+import { EXTRA_MODULE_CATALOG } from './extra-modules';
 import type { ModuleDefinition } from './types';
 
 export const CORE_MODULE_CATALOG: Omit<ModuleDefinition, 'id'>[] = [
@@ -1528,4 +1529,5 @@ export const CORE_MODULE_CATALOG: Omit<ModuleDefinition, 'id'>[] = [
     is_system: true,
     sort_order: 95,
   },
+  ...EXTRA_MODULE_CATALOG,
 ];
