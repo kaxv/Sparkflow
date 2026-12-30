@@ -86,18 +86,10 @@ export const SEED_ADMIN_OAUTH: AdminOAuthProvider[] = [
 ];
 
 export const SEED_ADMIN_TEMPLATES: AdminTemplateCmsItem[] = [
-  { id: 'atpl_1', title: 'Webhook → Download → Telegram Forum Topic', category: 'Marketing', difficulty: 'Beginner', apps: ['Webhooks', 'HTTP', 'Telegram'], featured: true, published: true, uses: 842, description: 'Catch incoming media JSON payloads and post directly into a Telegram Forum topic with retry handling.', blueprintJson: '{
-  "steps": ["webhook_trigger", "http_download", "telegram_send_video"]
-}', updatedAt: '2026-12-22' },
-  { id: 'atpl_2', title: 'RSS Feed → Gemini AI Summary → Facebook Page', category: 'AI Workflows', difficulty: 'Intermediate', apps: ['RSS', 'Gemini', 'Facebook'], featured: true, published: true, uses: 615, description: 'Poll RSS headlines, generate clean social copy with Gemini, and schedule page posts.', blueprintJson: '{
-  "steps": ["rss_poll", "ai_gemini_generate", "fb_page_post"]
-}', updatedAt: '2026-12-25' },
-  { id: 'atpl_3', title: 'Shopify Order → Router → Sheets & Alert', category: 'E-commerce', difficulty: 'Intermediate', apps: ['Webhooks', 'Router', 'Google Sheets', 'Telegram'], featured: false, published: true, uses: 320, description: 'Split high-value orders via external Router branches for instant team alerts.', blueprintJson: '{
-  "steps": ["webhook_trigger", "flow_router"]
-}', updatedAt: '2026-12-18' },
-  { id: 'atpl_4', title: 'Supabase Sync → Daily Digest Email', category: 'Databases', difficulty: 'Advanced', apps: ['Supabase', 'JSON', 'Gmail'], featured: false, published: false, uses: 0, description: 'Draft template awaiting final JSON field mapping validation.', blueprintJson: '{
-  "steps": ["supabase_query", "email_send"]
-}', updatedAt: '2026-12-29' },
+  { id: 'atpl_1', title: 'Webhook → Download → Telegram Forum Topic', category: 'Marketing', difficulty: 'Beginner', apps: ['Webhooks', 'HTTP', 'Telegram'], featured: true, published: true, uses: 842, description: 'Catch incoming media JSON payloads and post directly into a Telegram Forum topic with retry handling.', blueprintJson: JSON.stringify({ steps: ['webhook_trigger', 'http_download', 'telegram_send_video'] }, null, 2), updatedAt: '2026-12-22' },
+  { id: 'atpl_2', title: 'RSS Feed → Gemini AI Summary → Facebook Page', category: 'AI Workflows', difficulty: 'Intermediate', apps: ['RSS', 'Gemini', 'Facebook'], featured: true, published: true, uses: 615, description: 'Poll RSS headlines, generate clean social copy with Gemini, and schedule page posts.', blueprintJson: JSON.stringify({ steps: ['rss_poll', 'ai_gemini_generate', 'fb_page_post'] }, null, 2), updatedAt: '2026-12-25' },
+  { id: 'atpl_3', title: 'Shopify Order → Router → Sheets & Alert', category: 'E-commerce', difficulty: 'Intermediate', apps: ['Webhooks', 'Router', 'Google Sheets', 'Telegram'], featured: false, published: true, uses: 320, description: 'Split high-value orders via external Router branches for instant team alerts.', blueprintJson: JSON.stringify({ steps: ['webhook_trigger', 'flow_router'] }, null, 2), updatedAt: '2026-12-18' },
+  { id: 'atpl_4', title: 'Supabase Sync → Daily Digest Email', category: 'Databases', difficulty: 'Advanced', apps: ['Supabase', 'JSON', 'Gmail'], featured: false, published: false, uses: 0, description: 'Draft template awaiting final JSON field mapping validation.', blueprintJson: JSON.stringify({ steps: ['supabase_query', 'email_send'] }, null, 2), updatedAt: '2026-12-29' },
 ];
 
 export const SEED_ADMIN_APP_REQUESTS: AdminAppRequest[] = [
