@@ -128,13 +128,20 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-        // Real-time User Vault Keys (owner or admin can read)
+    // Real-time User Vault Keys (owner or admin can read)
     match /vault_keys/{keyId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-        // Real-time User Data Stores (owner or admin can read)
+    
+    // Real-time User Data Stores (owner or admin can read)
     match /data_stores/{storeId} {
+      allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
+    
+    // Real-time User Data Structures (owner or admin can read)
+    match /data_structures/{structId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
