@@ -1,8 +1,11 @@
 'use client';
-import { useState } from 'react';
-import { Plus, Edit3, Trash2, Save, X, Code, Download } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { Code, Download, Edit3, Plus, Save, Search, Trash2, X } from 'lucide-react';
+import type { ConnectorHealthStatus } from '@/lib/admin-types';
 import { getModuleIcon, ICON_NAMES } from '@/lib/icons';
 import type { FieldType, ModuleCategory, ModuleDefinition, ModuleFieldSchema } from '@/lib/types';
+import { AdminConfirmDialog } from './admin/AdminConfirmDialog';
+import { useAdmin } from './admin/AdminProvider';
 import { CustomSelect } from './CustomSelect';
 
 const EXAMPLE_JSON = JSON.stringify({
@@ -47,7 +50,10 @@ const FIELD_TYPE_OPTIONS: { label: string; value: FieldType }[] = [
 ];
 
 export function AdminModulesClient({ initialModules }: { initialModules: ModuleDefinition[] }) {
+  const { connectors, updateAdminState, recordAudit, pushToast, hasPerm } = useAdmin();
   const [modules, setModules] = useState<ModuleDefinition[]>(initialModules);
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('all');
   const [editing, setEditing] = useState<Partial<ModuleDefinition> | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -56,31 +62,58 @@ export function AdminModulesClient({ initialModules }: { initialModules: ModuleD
   const [overwrite, setOverwrite] = useState(true);
   const [jsonResult, setJsonResult] = useState<string | null>(null);
   const [runningJson, setRunningJson] = useState(false);
+  const [confirmTarget, setConfirmTarget] = useState<{ kind: 'disable' | 'delete'; mod: ModuleDefinition } | null>(null);
+
+  const canManage = hasPerm('modules.manage');
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return modules.filter((m) => {
+      if (catFilter !== 'all' && m.category !== catFilter) return false;
+      if (!q) return true;
+      return m.name.toLowerCase().includes(q) || m.slug.toLowerCase().includes(q) || (m.app_name || '').toLowerCase().includes(q);
+    });
+  }, [modules, search, catFilter]);
 
   async function refresh() {
     const res = await fetch('/api/admin/modules');
     if (res.ok) setModules(await res.json());
   }
 
-  async function toggleActive(mod: ModuleDefinition) {
-    await fetch(`/api/admin/modules/${mod.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ is_active: !mod.is_active }) });
-    void refresh();
+  async function applyToggleActive(mod: ModuleDefinition) {
+    const res = await fetch(`/api/admin/modules/${mod.id}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ is_active: !mod.is_active }),
+    });
+    if (res.ok) {
+      recordAudit('module.toggled', mod.slug, { is_active: mod.is_active }, { is_active: !mod.is_active });
+      pushToast('success', `${mod.name} ${mod.is_active ? 'Disabled' : 'Enabled'}`);
+      void refresh();
+    }
   }
 
-  async function remove(mod: ModuleDefinition) {
-    const msg = mod.is_system ? `"${mod.name}" is a CORE module. Force delete?` : `Delete "${mod.name}"?`;
-    if (!confirm(msg)) return;
-    await fetch(`/api/admin/modules/${mod.id}${mod.is_system ? '?force=true' : ''}`, { method: 'DELETE' });
-    void refresh();
+  async function executeDelete(mod: ModuleDefinition) {
+    const res = await fetch(`/api/admin/modules/${mod.id}${mod.is_system ? '?force=true' : ''}`, { method: 'DELETE' });
+    if (res.ok) {
+      recordAudit('module.deleted', mod.slug, { name: mod.name, is_system: mod.is_system }, { deleted: true });
+      pushToast('info', 'Module Deleted', mod.name);
+      void refresh();
+    }
   }
 
   async function runJsonImport() {
     setRunningJson(true); setJsonResult(null);
-    const res = await fetch('/api/admin/modules/import', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ json: jsonCode, overwrite }) });
+    const res = await fetch('/api/admin/modules/import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ json: jsonCode, overwrite }),
+    });
     const data = (await res.json().catch(() => ({}))) as { created?: string[]; updated?: string[]; errors?: string[]; error?: string };
     setRunningJson(false);
     if (!res.ok) { setJsonResult(`Error: ${data.error || 'Import failed'}`); return; }
     setJsonResult([data.created?.length ? `Created: ${data.created.join(', ')}` : '', data.updated?.length ? `Updated: ${data.updated.join(', ')}` : '', data.errors?.length ? `Errors: ${data.errors.join(' | ')}` : ''].filter(Boolean).join('\n') || 'Done.');
+    recordAudit('module.json_imported', 'module_definitions', null, { created: data.created?.length ?? 0, updated: data.updated?.length ?? 0 });
     void refresh();
   }
 
@@ -88,29 +121,64 @@ export function AdminModulesClient({ initialModules }: { initialModules: ModuleD
     if (!editing) return;
     setSaving(true); setError(null);
     const isUpdate = Boolean(editing.id);
-    const res = await fetch(isUpdate ? `/api/admin/modules/${editing.id}` : '/api/admin/modules', { method: isUpdate ? 'PATCH' : 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(editing) });
+    const res = await fetch(isUpdate ? `/api/admin/modules/${editing.id}` : '/api/admin/modules', {
+      method: isUpdate ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(editing),
+    });
     const data = (await res.json().catch(() => ({}))) as { error?: string };
     setSaving(false);
     if (!res.ok) { setError(data.error || 'Save failed'); return; }
-    setEditing(null); void refresh();
+    recordAudit(isUpdate ? 'module.updated' : 'module.created', editing.slug || editing.name || 'module', null, { name: editing.name });
+    setEditing(null);
+    void refresh();
+  }
+
+  function setConnectorBadge(slug: string, nextStatus: ConnectorHealthStatus) {
+    updateAdminState((p) => {
+      const exists = p.connectors.some((c) => c.slug === slug);
+      if (!exists) return p;
+      return { ...p, connectors: p.connectors.map((c) => (c.slug === slug ? { ...c, status: nextStatus } : c)) };
+    });
+    recordAudit('connector.stage_changed', slug, null, { status: nextStatus });
+    pushToast('info', `${slug} marked ${nextStatus}`);
   }
 
   return (
-    <div className="space-y-5">
+    <div className="mx-auto max-w-[1440px] space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-xl font-bold">Admin · Module Manager ({modules.length})</h1>
-          <p className="text-xs text-slate-500">App-grouped modules (Telegram, YouTube, Facebook, Instagram, etc.) + JSON Code auto-creator.</p>
+          <h2 className="text-xl font-bold">Apps &amp; Module Registry ({modules.length})</h2>
+          <p className="text-xs text-slate-500">Global connectors, Beta/Maintenance toggles, version diagnostics &amp; JSON Code auto-creator.</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button onClick={() => { setJsonResult(null); setShowJson(true); }} className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-500/40 bg-indigo-500/10 px-3.5 py-2 text-xs font-semibold text-indigo-600 dark:text-indigo-300"><Code className="h-3.5 w-3.5" /> Create via JSON</button>
-          <button onClick={() => setEditing({ ...EMPTY_MODULE, config_schema: [] })} className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500 px-3.5 py-2 text-xs font-semibold text-white"><Plus className="h-3.5 w-3.5" /> Add Module</button>
+          <button type="button" disabled={!canManage} onClick={() => { setJsonResult(null); setShowJson(true); }} className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-500/40 bg-indigo-500/10 px-3.5 py-2 text-xs font-semibold text-indigo-600 disabled:opacity-40 dark:text-indigo-300"><Code className="h-3.5 w-3.5" /> Create via JSON</button>
+          <button type="button" disabled={!canManage} onClick={() => setEditing({ ...EMPTY_MODULE, config_schema: [] })} className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-bold text-slate-950 disabled:opacity-40"><Plus className="h-3.5 w-3.5" /> Add Module</button>
         </div>
+      </div>
+
+      {/* Connector Diagnostics Strip */}
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        {connectors.slice(0, 4).map((c) => (
+          <div key={c.slug} className="rounded-2xl border border-slate-200 bg-white p-3.5 dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between gap-2">
+              <p className="truncate text-xs font-bold">{c.name}</p>
+              <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-[9px] dark:bg-slate-800">{c.version}</span>
+            </div>
+            <div className="mt-2 flex items-center justify-between text-[10px]">
+              <span className="text-slate-400">{c.rateLimitPerMin} req/m · {c.runs24h} runs</span>
+              <span className={`font-bold ${c.errorRate24h >= 3 ? 'text-rose-500' : 'text-emerald-600'}`}>{c.errorRate24h}% err</span>
+            </div>
+            <div className="mt-2">
+              <CustomSelect compact value={c.status} onChange={(v) => setConnectorBadge(c.slug, v as ConnectorHealthStatus)} options={['Active', 'Beta', 'Maintenance', 'Disabled']} />
+            </div>
+          </div>
+        ))}
       </div>
 
       {showJson && (
         <div className="space-y-3 rounded-2xl border border-indigo-400/40 bg-white p-4 dark:bg-slate-900">
-          <div className="flex items-center justify-between"><h2 className="text-sm font-bold">Run JSON Code → Auto Create Module</h2><button onClick={() => setShowJson(false)}><X className="h-4 w-4" /></button></div>
+          <div className="flex items-center justify-between"><h3 className="text-sm font-bold">Run JSON Code → Auto Create Module</h3><button type="button" onClick={() => setShowJson(false)}><X className="h-4 w-4" /></button></div>
           <textarea rows={12} value={jsonCode} onChange={(e) => setJsonCode(e.target.value)} className="w-full rounded-xl border bg-slate-950 p-3 font-mono text-xs text-emerald-300 dark:border-slate-700" />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button type="button" onClick={() => setOverwrite((v) => !v)} className="inline-flex items-center gap-2 text-xs">
@@ -126,24 +194,43 @@ export function AdminModulesClient({ initialModules }: { initialModules: ModuleD
         </div>
       )}
 
-      <div className="overflow-x-auto rounded-2xl border bg-white dark:border-slate-800 dark:bg-slate-900">
-        <table className="w-full text-left text-xs">
-          <thead className="bg-slate-50 uppercase text-slate-500 dark:bg-slate-800/50">
-            <tr><th className="px-4 py-2.5">Module</th><th className="px-4 py-2.5">App Group</th><th className="px-4 py-2.5">Category</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5 text-right">Actions</th></tr>
+      {/* Search & Category Bar */}
+      <div className="flex flex-wrap gap-2">
+        <div className="relative flex-1 min-w-[200px]">
+          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
+          <input value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search module name, slug, or app..." className="w-full rounded-xl border border-slate-200 bg-white pl-8 pr-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-900" />
+        </div>
+        <CustomSelect compact className="w-44" value={catFilter} onChange={setCatFilter} options={[{ label: 'All Categories', value: 'all' }, ...CATEGORY_OPTIONS]} />
+      </div>
+
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <table className="w-full min-w-[700px] text-left text-xs">
+          <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
+            <tr><th className="px-4 py-2.5">Module</th><th className="px-4 py-2.5">App Group</th><th className="px-4 py-2.5">Category</th><th className="px-4 py-2.5">Type</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5 text-right">Actions</th></tr>
           </thead>
-          <tbody className="divide-y dark:divide-slate-800">
-            {modules.map((m) => {
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {filtered.map((m) => {
               const Icon = getModuleIcon(m.icon);
               return (
                 <tr key={m.id}>
-                  <td className="px-4 py-2.5 font-medium"><div className="flex items-center gap-2"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white" style={{ backgroundColor: m.color || '#6366f1' }}><Icon className="h-3.5 w-3.5" /></span><span className="truncate">{m.name}</span></div></td>
+                  <td className="px-4 py-2.5 font-medium"><div className="flex items-center gap-2"><span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-white" style={{ backgroundColor: m.color || '#6366f1' }}><Icon className="h-3.5 w-3.5" /></span><div className="min-w-0"><p className="truncate font-semibold">{m.name}</p><p className="truncate font-mono text-[10px] text-slate-400">{m.slug}</p></div></div></td>
                   <td className="px-4 py-2.5 text-slate-500">{m.app_name || '—'}</td>
                   <td className="px-4 py-2.5 capitalize">{m.category}</td>
-                  <td className="px-4 py-2.5"><button onClick={() => void toggleActive(m)} className={`rounded-full px-2 py-0.5 text-[10px] font-medium ${m.is_active ? 'bg-emerald-500/15 text-emerald-500' : 'bg-slate-500/15 text-slate-400'}`}>{m.is_active ? 'Active' : 'Disabled'}</button></td>
+                  <td className="px-4 py-2.5"><span className={`rounded px-1.5 py-0.5 text-[9px] font-bold uppercase ${m.is_system ? 'bg-indigo-500/15 text-indigo-500' : 'bg-slate-100 text-slate-500 dark:bg-slate-800'}`}>{m.is_system ? 'Core' : 'Custom'}</span></td>
+                  <td className="px-4 py-2.5">
+                    <button
+                      type="button"
+                      disabled={!canManage}
+                      onClick={() => m.is_active ? setConfirmTarget({ kind: 'disable', mod: m }) : void applyToggleActive(m)}
+                      className={`rounded-full px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 ${m.is_active ? 'bg-emerald-500/15 text-emerald-600' : 'bg-slate-500/15 text-slate-400'}`}
+                    >
+                      {m.is_active ? 'Active' : 'Disabled'}
+                    </button>
+                  </td>
                   <td className="px-4 py-2.5 text-right whitespace-nowrap space-x-1">
-                    <button onClick={() => { setJsonCode(JSON.stringify(m, null, 2)); setShowJson(true); }} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"><Download className="h-3.5 w-3.5" /></button>
-                    <button onClick={() => setEditing(JSON.parse(JSON.stringify(m)))} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800"><Edit3 className="h-3.5 w-3.5" /></button>
-                    <button onClick={() => void remove(m)} className="rounded p-1 text-rose-500"><Trash2 className="h-3.5 w-3.5" /></button>
+                    <button type="button" onClick={() => { setJsonCode(JSON.stringify(m, null, 2)); setShowJson(true); }} className="rounded p-1 hover:bg-slate-100 dark:hover:bg-slate-800" title="Export JSON"><Download className="h-3.5 w-3.5" /></button>
+                    <button type="button" disabled={!canManage} onClick={() => setEditing(JSON.parse(JSON.stringify(m)))} className="rounded p-1 hover:bg-slate-100 disabled:opacity-40 dark:hover:bg-slate-800" title="Edit"><Edit3 className="h-3.5 w-3.5" /></button>
+                    <button type="button" disabled={!canManage} onClick={() => setConfirmTarget({ kind: 'delete', mod: m })} className="rounded p-1 text-rose-500 disabled:opacity-40" title="Delete"><Trash2 className="h-3.5 w-3.5" /></button>
                   </td>
                 </tr>
               );
@@ -153,9 +240,9 @@ export function AdminModulesClient({ initialModules }: { initialModules: ModuleD
       </div>
 
       {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-3">
+        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-3">
           <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-2xl border bg-white p-5 space-y-3 dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between"><h2 className="text-base font-bold">{editing.id ? 'Edit Module' : 'Create Module'}</h2><button onClick={() => setEditing(null)}><X className="h-4 w-4" /></button></div>
+            <div className="flex items-center justify-between"><h3 className="text-base font-bold">{editing.id ? 'Edit Module' : 'Create Module'}</h3><button type="button" onClick={() => setEditing(null)}><X className="h-4 w-4" /></button></div>
             {error && <p className="rounded bg-rose-500/15 p-2 text-xs text-rose-500">{error}</p>}
             <div className="grid gap-3 sm:grid-cols-2">
               <input value={editing.name || ''} onChange={(e) => setEditing({ ...editing, name: e.target.value, slug: editing.id ? editing.slug : e.target.value.toLowerCase().replace(/[^a-z0-9]+/g, '_') })} placeholder="Module Name" className="rounded-lg border px-2.5 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950" />
@@ -188,12 +275,27 @@ export function AdminModulesClient({ initialModules }: { initialModules: ModuleD
               ))}
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t dark:border-slate-800">
-              <button onClick={() => setEditing(null)} className="rounded-lg border px-3 py-1.5 text-xs dark:border-slate-700">Cancel</button>
-              <button disabled={saving} onClick={() => void save()} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white"><Save className="h-3.5 w-3.5" /> Save</button>
+              <button type="button" onClick={() => setEditing(null)} className="rounded-lg border px-3 py-1.5 text-xs dark:border-slate-700">Cancel</button>
+              <button type="button" disabled={saving} onClick={() => void save()} className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-semibold text-white"><Save className="h-3.5 w-3.5" /> Save</button>
             </div>
           </div>
         </div>
       )}
+
+      <AdminConfirmDialog
+        open={Boolean(confirmTarget)}
+        title={confirmTarget?.kind === 'disable' ? 'Disable Live Module?' : 'Delete Module Definition?'}
+        message={confirmTarget?.kind === 'disable' ? `Disabling "${confirmTarget.mod.name}" may halt active scenarios that rely on it.` : `Delete "${confirmTarget?.mod.name}" (${confirmTarget?.mod.is_system ? 'CORE system module' : 'custom module'}) from the registry?`}
+        requireText={confirmTarget?.kind === 'disable' ? 'DISABLE' : 'DELETE'}
+        confirmLabel={confirmTarget?.kind === 'disable' ? 'Disable Module' : 'Force Delete'}
+        onConfirm={() => {
+          const t = confirmTarget; setConfirmTarget(null);
+          if (!t) return;
+          if (t.kind === 'disable') void applyToggleActive(t.mod);
+          else void executeDelete(t.mod);
+        }}
+        onCancel={() => setConfirmTarget(null)}
+      />
     </div>
   );
 }
