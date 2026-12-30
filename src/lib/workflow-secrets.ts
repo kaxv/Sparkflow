@@ -16,6 +16,15 @@ function collectExistingSteps(steps: WorkflowStep[] = [], map = new Map<string, 
   return map;
 }
 
+function sanitizePosition(pos: unknown): { x: number; y: number } | undefined {
+  if (!pos || typeof pos !== 'object') return undefined;
+  const p = pos as { x?: unknown; y?: unknown };
+  if (typeof p.x === 'number' && Number.isFinite(p.x) && typeof p.y === 'number' && Number.isFinite(p.y)) {
+    return { x: Math.round(p.x), y: Math.round(p.y) };
+  }
+  return undefined;
+}
+
 async function encryptStepTree(
   steps: WorkflowStep[],
   moduleMap: Map<string, ModuleDefinition>,
@@ -54,17 +63,27 @@ async function encryptStepTree(
         label: step.label || def?.name || step.module_slug,
         config: cleanConfig,
         disabled: Boolean(step.disabled),
+        ...(sanitizePosition(step.position) ? { position: sanitizePosition(step.position) } : {}),
+        ...(typeof step.note === 'string' && step.note.trim() ? { note: step.note.trim().slice(0, 500) } : {}),
+        ...(typeof step.retry_count === 'number'
+          ? { retry_count: Math.max(0, Math.min(3, Math.round(step.retry_count))) }
+          : {}),
+        ...(step.continue_on_error ? { continue_on_error: true } : {}),
       };
 
       if (Array.isArray(step.branches)) {
         out.branches = await Promise.all(
-          step.branches.map(async (br): Promise<RouterBranch> => ({
-            id: br.id,
-            label: br.label || 'Route',
-            mode: br.mode || 'always',
-            conditions: Array.isArray(br.conditions) ? br.conditions : [],
-            steps: await encryptStepTree(br.steps ?? [], moduleMap, existingMap),
-          }))
+          step.branches.map(async (br): Promise<RouterBranch> => {
+            const pPos = sanitizePosition(br.placeholder_pos);
+            return {
+              id: br.id,
+              label: br.label || 'Route',
+              mode: br.mode || 'always',
+              conditions: Array.isArray(br.conditions) ? br.conditions : [],
+              ...(pPos ? { placeholder_pos: pPos } : {}),
+              steps: await encryptStepTree(br.steps ?? [], moduleMap, existingMap),
+            };
+          })
         );
       }
 
@@ -103,10 +122,7 @@ function maskStepTree(
       maskedConfig[key] = secretKeys.has(key) && val ? MASK_TOKEN : val;
     }
 
-    const out: WorkflowStep = {
-      ...step,
-      config: maskedConfig,
-    };
+    const out: WorkflowStep = { ...step, config: maskedConfig };
     if (Array.isArray(step.branches)) {
       out.branches = step.branches.map((br) => ({
         ...br,
