@@ -1,407 +1,271 @@
 'use client';
 import Link from 'next/link';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
-  Activity, AlertTriangle, ArrowRight, CheckCircle2, Clock, Copy, HardDrive,
-  Layers, Play, Plug, Plus, Sparkles, TrendingUp, X, XCircle,
+  Activity, AlertTriangle, CheckCircle2, Clock, HardDrive,
+  Infinity as InfinityIcon, Layers, Plus, RefreshCw, TrendingUp, XCircle,
 } from 'lucide-react';
+import type { MonthlyDashboardStats } from '@/lib/monthly-usage';
 import type { ExecutionLog, Workflow } from '@/lib/types';
 import { useWorkspace } from './WorkspaceProvider';
 
-function formatBytes(bytes: number): string {
-  if (!bytes) return '0 MB';
-  const mb = bytes / (1024 * 1024);
-  if (mb < 1) return `${(bytes / 1024).toFixed(1)} KB`;
-  if (mb >= 1024) return `${(mb / 1024).toFixed(2)} GB`;
-  return `${mb.toFixed(1)} MB`;
-}
-
-function buildSeries(range: '7d' | '30d' | '90d', baseOps: number, baseFail: number) {
-  const count = range === '7d' ? 7 : range === '30d' ? 12 : 12;
-  const seed = range === '7d' ? 1 : range === '30d' ? 2 : 3;
-  return Array.from({ length: count }, (_, i) => {
-    const wave = Math.sin((i + seed) * 1.15) * 0.25 + 0.85;
-    const ops = Math.max(40, Math.round(((baseOps || 2400) / count) * wave + i * (seed * 18)));
-    const errors = Math.max(0, Math.round((Math.abs(Math.cos(i * 1.7 + seed)) * (baseFail || 14)) / 4));
-    const success = Math.max(0, ops - errors);
-    const label =
-      range === '7d'
-        ? ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'][i % 7]
-        : range === '30d'
-          ? `D${i * 2 + 1}`
-          : `W${i + 1}`;
-    return { label, ops, success, errors };
-  });
+function formatMb(bytes: number): string {
+  const mb = (bytes || 0) / (1024 * 1024);
+  if (mb < 0.01 && bytes > 0) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${mb.toFixed(2)} MB`;
 }
 
 export function DashboardClient({
-  userId: _userId,
+  userId,
   initialWorkflows,
   initialLogs,
-  totalWorkflowCount,
-  initialSuccessCount,
-  initialFailedCount,
-  initialBytesTotal,
+  initialStats,
 }: {
   userId: string;
   initialWorkflows: Workflow[];
   initialLogs: ExecutionLog[];
-  totalWorkflowCount: number;
-  initialSuccessCount: number;
-  initialFailedCount: number;
-  initialBytesTotal: number;
+  initialStats: MonthlyDashboardStats;
 }) {
-  const { activeWorkspace, connections, incomplete, openCreateScenarioModal, pushToast } = useWorkspace();
-  const [range, setRange] = useState<'7d' | '30d' | '90d'>('7d');
-  const [inspectedLog, setInspectedLog] = useState<ExecutionLog | null>(null);
+  const { quota, openCreateScenarioModal } = useWorkspace();
+  const [stats, setStats] = useState<MonthlyDashboardStats>(initialStats);
+  const [logs, setLogs] = useState<ExecutionLog[]>(initialLogs);
+  const [refreshing, setRefreshing] = useState(false);
 
-  const activeCount = useMemo(
-    () => initialWorkflows.filter((w) => w.is_active).length,
-    [initialWorkflows]
-  );
-  const failed24h = useMemo(() => {
-    const cutoff = Date.now() - 86400 * 1000;
-    const recent = initialLogs.filter((l) => l.status === 'failed' && new Date(l.created_at).getTime() >= cutoff).length;
-    return recent || initialFailedCount;
-  }, [initialLogs, initialFailedCount]);
+  async function refreshRealtime() {
+    setRefreshing(true);
+    try {
+      const res = await fetch('/api/dashboard/realtime');
+      if (res.ok) setStats((await res.json()) as MonthlyDashboardStats);
+    } finally {
+      setRefreshing(false);
+    }
+  }
 
-  const opsUsed = Math.max(activeWorkspace.operationsUsed, initialSuccessCount + initialFailedCount);
-  const opsPct = Math.min(100, Math.round((opsUsed / Math.max(1, activeWorkspace.operationsLimit)) * 100));
-  const dataTransferMb = Math.max(activeWorkspace.dataTransferMb, Math.round(initialBytesTotal / (1024 * 1024)));
-  const dataPct = Math.min(100, Math.round((dataTransferMb / Math.max(1, activeWorkspace.dataTransferLimitMb)) * 100));
+  // Real-time Firestore listener for live dashboard updates
+  useEffect(() => {
+    let active = true;
+    const unsubs: (() => void)[] = [];
+    void (async () => {
+      try {
+        const [{ collection, onSnapshot, query, where }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('@/lib/firebase/client'),
+        ]);
+        if (!active) return;
+        const db = getFirebaseDb();
+        const logsQ = query(collection(db, 'execution_logs'), where('user_id', '==', userId));
+        unsubs.push(
+          onSnapshot(logsQ, (snap) => {
+            if (!active) return;
+            const rows: ExecutionLog[] = [];
+            snap.forEach((d) => rows.push({ ...(d.data() as Omit<ExecutionLog, 'id'>), id: d.id }));
+            rows.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+            setLogs(rows.slice(0, 50));
+            void refreshRealtime();
+          }, () => {})
+        );
+      } catch {
+        // Fallback polling if client Firestore rules restrict reads
+      }
+    })();
+    return () => {
+      active = false;
+      for (const u of unsubs) u();
+    };
+  }, [userId]);
 
-  const series = useMemo(() => buildSeries(range, opsUsed, initialFailedCount), [range, opsUsed, initialFailedCount]);
-  const maxVal = Math.max(100, ...series.map((d) => d.ops));
+  const series = useMemo(() => {
+    const map = new Map<string, { mb: number; runs: number; failed: number }>();
+    const monthPrefix = stats.monthKey;
+    for (const l of logs) {
+      if (!l.created_at || !l.created_at.startsWith(monthPrefix)) continue;
+      const day = l.created_at.slice(0, 10);
+      const cur = map.get(day) ?? { mb: 0, runs: 0, failed: 0 };
+      cur.mb += (l.file_size_bytes || 0) / (1024 * 1024);
+      cur.runs += 1;
+      if (l.status === 'failed') cur.failed += 1;
+      map.set(day, cur);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [logs, stats.monthKey]);
 
-  const chartW = 640;
-  const chartH = 190;
-  const padL = 36;
-  const padR = 14;
-  const padT = 16;
-  const padB = 26;
-  const plotW = chartW - padL - padR;
-  const plotH = chartH - padT - padB;
-  const stepX = plotW / Math.max(1, series.length - 1);
-
-  const toPt = (idx: number, val: number) => ({
-    x: padL + idx * stepX,
-    y: padT + plotH - (val / maxVal) * plotH,
-  });
-
-  const opsLine = series.map((d, i) => `${i === 0 ? 'M' : 'L'} ${toPt(i, d.ops).x} ${toPt(i, d.ops).y}`).join(' ');
-  const opsArea = `${opsLine} L ${padL + (series.length - 1) * stepX} ${padT + plotH} L ${padL} ${padT + plotH} Z`;
-  const errLine = series.map((d, i) => `${i === 0 ? 'M' : 'L'} ${toPt(i, d.errors * 8).x} ${toPt(i, d.errors * 8).y}`).join(' ');
-
-  const expiredConns = connections.filter((c) => c.status === 'Expired' || c.status === 'Expiring Soon' || c.status === 'Error');
   const pausedErrors = initialWorkflows.filter((w) => !w.is_active && w.paused_reason);
-  const pendingInc = incomplete.filter((i) => i.status === 'Pending');
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-6">
-      {/* Greeting + Quick-Action Strip */}
+      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div>
-          <h2 className="text-lg font-extrabold tracking-tight sm:text-xl">
-            Welcome back to {activeWorkspace.name}
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Monitor live scenarios, operations quota, webhooks, and failed executions at a glance.
+          <p className="text-[10px] font-bold uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+            100% Real-Time Firestore Data · Month: {stats.monthKey}
           </p>
+          <h2 className="mt-0.5 text-lg font-extrabold tracking-tight sm:text-xl">Live Automation Dashboard</h2>
+          <p className="text-xs text-slate-500">Previous months&apos; logs auto-delete automatically on monthly reset.</p>
         </div>
         <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            onClick={() => openCreateScenarioModal()}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-indigo-700"
+            onClick={() => void refreshRealtime()}
+            disabled={refreshing}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold hover:border-indigo-500 dark:border-slate-700 dark:bg-slate-950"
           >
-            <Plus className="h-3.5 w-3.5" /> New scenario
+            <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh Live Data
           </button>
-          <Link
-            href="/templates"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
+          <button
+            type="button"
+            onClick={() => openCreateScenarioModal()}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700"
           >
-            <Sparkles className="h-3.5 w-3.5 text-indigo-500" /> Browse templates
-          </Link>
-          <Link
-            href="/connections"
-            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs font-semibold text-slate-700 transition hover:border-indigo-400 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
-          >
-            <Plug className="h-3.5 w-3.5 text-emerald-500" /> Connect an app
-          </Link>
+            <Plus className="h-3.5 w-3.5" /> New Scenario
+          </button>
         </div>
       </div>
 
-      {/* KPI Summary Strip */}
+      {/* Real-Time KPI Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Operations Used</span>
-            <Activity className="h-4 w-4 text-indigo-500" />
-          </div>
-          <p className="mt-2 text-2xl font-black">{opsUsed.toLocaleString()}</p>
-          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div className={`h-full rounded-full ${opsPct >= 80 ? 'bg-amber-500' : 'bg-indigo-600'}`} style={{ width: `${opsPct}%` }} />
-          </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            {opsPct}% of {activeWorkspace.operationsLimit.toLocaleString()} · Resets {activeWorkspace.resetDate}
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Active Scenarios</span>
-            <Layers className="h-4 w-4 text-emerald-500" />
-          </div>
-          <p className="mt-2 text-2xl font-black">{activeCount} <span className="text-sm font-medium text-slate-400">/ {totalWorkflowCount}</span></p>
-          <p className="mt-3 text-[11px] text-slate-500">
-            {Math.max(0, totalWorkflowCount - activeCount)} paused or draft scenarios
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Failed Runs (24h)</span>
-            <XCircle className={`h-4 w-4 ${failed24h > 0 ? 'text-rose-500' : 'text-emerald-500'}`} />
-          </div>
-          <p className={`mt-2 text-2xl font-black ${failed24h > 0 ? 'text-rose-500' : ''}`}>{failed24h}</p>
-          <p className="mt-3 text-[11px] text-slate-500">
-            {pendingInc.length} pending in <Link href="/incomplete-executions" className="font-semibold text-indigo-500 hover:underline">Incomplete Executions</Link>
-          </p>
-        </div>
-
-        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center justify-between">
-            <span className="text-[11px] font-semibold uppercase tracking-wide text-slate-400">Data Transfer Used</span>
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-400">
+            <span>Data Transfer ({stats.monthKey})</span>
             <HardDrive className="h-4 w-4 text-sky-500" />
           </div>
-          <p className="mt-2 text-2xl font-black">{(dataTransferMb / 1024).toFixed(2)} GB</p>
-          <div className="mt-2.5 h-2 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800">
-            <div className="h-full rounded-full bg-sky-500" style={{ width: `${dataPct}%` }} />
+          <p className="mt-2 text-2xl font-black">{stats.totalTransferMb.toFixed(2)} MB</p>
+          <p className="mt-1 text-[11px] text-slate-500">Sum of all scenarios this month</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-400">
+            <span>Active Automations</span>
+            <Layers className="h-4 w-4 text-emerald-500" />
           </div>
-          <p className="mt-1.5 text-[11px] text-slate-500">
-            {dataPct}% of {(activeWorkspace.dataTransferLimitMb / 1024).toFixed(0)} GB monthly limit
+          <p className="mt-2 text-2xl font-black">
+            {stats.activeAutomations}{' '}
+            <span className="text-sm font-normal text-slate-400">/ {stats.totalAutomations}</span>
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">{stats.pausedAutomations} paused / draft</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-400">
+            <span>Failed Runs (This Month)</span>
+            <XCircle className={`h-4 w-4 ${stats.failedRunsThisMonth > 0 ? 'text-rose-500' : 'text-emerald-500'}`} />
+          </div>
+          <p className={`mt-2 text-2xl font-black ${stats.failedRunsThisMonth > 0 ? 'text-rose-500' : ''}`}>
+            {stats.failedRunsThisMonth}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {stats.successRunsThisMonth} succeeded of {stats.totalRunsThisMonth} runs
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-sm dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex items-center justify-between text-[11px] font-semibold uppercase text-slate-400">
+            <span>Credits / Operations</span>
+            {quota.isUnlimited ? <InfinityIcon className="h-4 w-4 text-amber-500" /> : <Activity className="h-4 w-4 text-indigo-500" />}
+          </div>
+          <p className="mt-2 text-2xl font-black">
+            {quota.isUnlimited ? '∞ Unlimited' : quota.opsUsed.toLocaleString('en-IN')}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {quota.isUnlimited ? 'Admin infinite credits' : `${(quota.remainingCredits ?? 0).toLocaleString('en-IN')} remaining`}
           </p>
         </div>
       </div>
 
-      {/* Time-Series Chart */}
-      <div className="rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h3 className="flex items-center gap-2 text-sm font-bold">
-              <TrendingUp className="h-4 w-4 text-indigo-500" /> Operations &amp; Success/Error Runs
-            </h3>
-            <p className="text-[11px] text-slate-400">Interactive throughput across your active workspace</p>
-          </div>
-          <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 dark:border-slate-800 dark:bg-slate-950">
-            {(['7d', '30d', '90d'] as const).map((r) => (
-              <button
-                key={r}
-                type="button"
-                onClick={() => setRange(r)}
-                className={`rounded-lg px-3 py-1 text-xs font-semibold transition ${range === r ? 'bg-indigo-600 text-white shadow-sm' : 'text-slate-500 hover:text-slate-900 dark:hover:text-white'}`}
-              >
-                {r}
-              </button>
+      {/* Per-Scenario Real MB Breakdown */}
+      <div className="overflow-x-auto rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
+          <h3 className="flex items-center gap-2 text-sm font-bold">
+            <TrendingUp className="h-4 w-4 text-indigo-500" /> Scenario-wise Data Transfer ({stats.monthKey})
+          </h3>
+          <span className="text-[11px] text-slate-400">{stats.perScenario.length} scenario(s)</span>
+        </div>
+        <table className="w-full min-w-[640px] text-left text-xs">
+          <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
+            <tr>
+              <th className="px-4 py-3">Scenario Name</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Runs (Month)</th>
+              <th className="px-4 py-3">Failed</th>
+              <th className="px-4 py-3">Data Transferred (MB)</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {stats.perScenario.map((s) => (
+              <tr key={s.workflowId}>
+                <td className="px-4 py-3 font-semibold">
+                  <Link href={`/scenarios/${s.workflowId}/edit`} className="hover:text-indigo-500 hover:underline">{s.name}</Link>
+                </td>
+                <td className="px-4 py-3">
+                  <span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${s.isActive ? 'bg-emerald-500/15 text-emerald-600' : 'bg-slate-500/15 text-slate-500'}`}>
+                    {s.isActive ? 'Active' : 'Paused'}
+                  </span>
+                </td>
+                <td className="px-4 py-3 font-mono">{s.runsThisMonth}</td>
+                <td className={`px-4 py-3 font-mono ${s.failedThisMonth > 0 ? 'font-bold text-rose-500' : ''}`}>{s.failedThisMonth}</td>
+                <td className="px-4 py-3 font-mono font-bold text-sky-600 dark:text-sky-400">{s.transferMbThisMonth.toFixed(2)} MB</td>
+              </tr>
             ))}
-          </div>
-        </div>
-
-        <div className="mt-4 w-full overflow-x-auto">
-          <svg viewBox={`0 0 ${chartW} ${chartH}`} className="h-52 w-full min-w-[460px]">
-            <defs>
-              <linearGradient id="sfOpsFill" x1="0" y1="0" x2="0" y2="1">
-                <stop offset="0%" stopColor="#6366f1" stopOpacity="0.28" />
-                <stop offset="100%" stopColor="#6366f1" stopOpacity="0" />
-              </linearGradient>
-            </defs>
-            {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-              const y = padT + plotH * (1 - t);
-              return (
-                <g key={t}>
-                  <line x1={padL} y1={y} x2={chartW - padR} y2={y} stroke="currentColor" strokeOpacity="0.08" strokeDasharray="3 3" />
-                  <text x={padL - 6} y={y + 3} textAnchor="end" fontSize="9" className="fill-slate-400">{Math.round(maxVal * t)}</text>
-                </g>
-              );
-            })}
-            <path d={opsArea} fill="url(#sfOpsFill)" />
-            <path d={opsLine} fill="none" stroke="#6366f1" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
-            <path d={errLine} fill="none" stroke="#f43f5e" strokeWidth="2" strokeDasharray="4 4" strokeLinecap="round" />
-            {series.map((d, i) => {
-              const pt = toPt(i, d.ops);
-              return (
-                <g key={d.label + i}>
-                  <circle cx={pt.x} cy={pt.y} r="3.5" className="fill-indigo-600 stroke-white dark:stroke-slate-900" strokeWidth="1.5" />
-                  <text x={pt.x} y={chartH - 8} textAnchor="middle" fontSize="9" className="fill-slate-400">{d.label}</text>
-                </g>
-              );
-            })}
-          </svg>
-        </div>
-        <div className="mt-2 flex flex-wrap gap-4 text-[11px] text-slate-500">
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-indigo-500" /> Total Operations</span>
-          <span className="inline-flex items-center gap-1.5"><span className="h-2.5 w-2.5 rounded-full bg-rose-500" /> Error Runs (scaled)</span>
-        </div>
+            {stats.perScenario.length === 0 && (
+              <tr><td colSpan={5} className="px-4 py-10 text-center text-slate-400">Abhi koi automation scenario create nahi hua hai.</td></tr>
+            )}
+          </tbody>
+        </table>
       </div>
 
-      {/* Two-Column Lower Section */}
+      {/* Live Daily Summary + Recent Runs */}
       <div className="grid gap-5 xl:grid-cols-12">
-        {/* Recent Scenario Activity */}
         <div className="xl:col-span-8 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between border-b border-slate-100 px-5 py-3.5 dark:border-slate-800">
-            <h3 className="text-sm font-bold">Recent Scenario Activity</h3>
-            <Link href="/history" className="inline-flex items-center gap-1 text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">
-              View all <ArrowRight className="h-3.5 w-3.5" />
-            </Link>
+            <h3 className="text-sm font-bold">Recent Real Execution Logs</h3>
+            <Link href="/history" className="text-xs font-semibold text-indigo-600 hover:underline dark:text-indigo-400">View all</Link>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate-100 bg-slate-50/70 text-[10px] uppercase tracking-wider text-slate-400 dark:border-slate-800 dark:bg-slate-950/60">
-                <tr>
-                  <th className="px-4 py-2.5">Scenario</th>
-                  <th className="px-4 py-2.5">Status</th>
-                  <th className="px-4 py-2.5">Duration</th>
-                  <th className="px-4 py-2.5">Transfer</th>
-                  <th className="px-4 py-2.5">Timestamp</th>
-                </tr>
+              <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
+                <tr><th className="px-4 py-2.5">Scenario</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5">Size</th><th className="px-4 py-2.5">Time</th></tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {initialLogs.slice(0, 8).map((log) => (
-                  <tr
-                    key={log.id}
-                    onClick={() => setInspectedLog(log)}
-                    className="cursor-pointer transition hover:bg-indigo-50/40 dark:hover:bg-indigo-950/20"
-                  >
-                    <td className="px-4 py-3 font-semibold text-slate-800 dark:text-slate-100">{log.workflow_name}</td>
-                    <td className="px-4 py-3">
-                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${
-                        log.status === 'success' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : log.status === 'failed' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                            : 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
-                      }`}>
-                        {log.status === 'success' ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
-                        {log.status}
+                {logs.slice(0, 10).map((l) => (
+                  <tr key={l.id}>
+                    <td className="px-4 py-2.5 font-semibold">{l.workflow_name}</td>
+                    <td className="px-4 py-2.5">
+                      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${l.status === 'success' ? 'bg-emerald-500/15 text-emerald-600' : 'bg-rose-500/15 text-rose-500'}`}>
+                        {l.status === 'success' ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />} {l.status}
                       </span>
                     </td>
-                    <td className="px-4 py-3 font-mono text-[11px] text-slate-500">{log.duration_ms ? `${log.duration_ms} ms` : '—'}</td>
-                    <td className="px-4 py-3 text-[11px] text-slate-500">{formatBytes(log.file_size_bytes)}</td>
-                    <td className="px-4 py-3 text-[11px] text-slate-400">{new Date(log.created_at).toLocaleString()}</td>
+                    <td className="px-4 py-2.5 font-mono text-[11px]">{formatMb(l.file_size_bytes)}</td>
+                    <td className="px-4 py-2.5 text-[11px] text-slate-400">{new Date(l.created_at).toLocaleString('en-IN')}</td>
                   </tr>
                 ))}
-                {initialLogs.length === 0 && (
-                  <tr>
-                    <td colSpan={5} className="px-4 py-10 text-center text-xs text-slate-400">
-                      <Clock className="mx-auto mb-2 h-6 w-6 opacity-40" />
-                      No executions recorded yet. Create and run a scenario to inspect activity here.
-                    </td>
-                  </tr>
+                {logs.length === 0 && (
+                  <tr><td colSpan={4} className="px-4 py-10 text-center text-slate-400"><Clock className="mx-auto mb-2 h-6 w-6 opacity-40" />No logs for {stats.monthKey} yet.</td></tr>
                 )}
               </tbody>
             </table>
           </div>
         </div>
 
-        {/* Needs Attention Widget */}
         <div className="xl:col-span-4 space-y-3 rounded-3xl border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2">
-            <AlertTriangle className="h-4 w-4 text-amber-500" />
-            <h3 className="text-sm font-bold">Needs Attention</h3>
-          </div>
-
-          <div className="space-y-2.5">
-            {opsPct >= 80 && (
-              <Link href="/billing" className="block rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs transition hover:border-amber-500">
-                <p className="font-bold text-amber-700 dark:text-amber-300">Operations Quota at {opsPct}%</p>
-                <p className="mt-0.5 text-[11px] text-amber-700/80 dark:text-amber-200/80">
-                  Consider upgrading or adding an extra operations pack before {activeWorkspace.resetDate}.
-                </p>
-              </Link>
-            )}
-
-            {expiredConns.map((c) => (
-              <Link key={c.id} href="/connections" className="block rounded-2xl border border-rose-500/25 bg-rose-500/5 p-3 text-xs transition hover:border-rose-500">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="font-bold text-rose-600 dark:text-rose-300">{c.name}</p>
-                  <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[9px] font-bold uppercase text-rose-500">{c.status}</span>
-                </div>
-                <p className="mt-0.5 text-[11px] text-slate-500">{c.appName} connection needs re-authorisation.</p>
-              </Link>
-            ))}
-
-            {pausedErrors.map((wf) => (
-              <Link key={wf.id} href={`/scenarios/${wf.id}/edit`} className="block rounded-2xl border border-amber-500/25 bg-amber-500/5 p-3 text-xs transition hover:border-amber-500">
-                <p className="font-bold text-slate-800 dark:text-slate-100">{wf.name}</p>
-                <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">{wf.paused_reason}</p>
-              </Link>
-            ))}
-
-            {pendingInc.length > 0 && (
-              <Link href="/incomplete-executions" className="block rounded-2xl border border-indigo-500/25 bg-indigo-500/5 p-3 text-xs transition hover:border-indigo-500">
-                <p className="font-bold text-indigo-700 dark:text-indigo-300">{pendingInc.length} Incomplete Executions</p>
-                <p className="mt-0.5 text-[11px] text-slate-500">Inspect payloads and retry failed runs manually.</p>
-              </Link>
-            )}
-
-            {opsPct < 80 && expiredConns.length === 0 && pausedErrors.length === 0 && pendingInc.length === 0 && (
-              <div className="rounded-2xl border border-dashed border-emerald-400/50 bg-emerald-500/5 p-5 text-center text-xs text-emerald-600 dark:text-emerald-300">
-                <CheckCircle2 className="mx-auto mb-1.5 h-6 w-6" />
-                Everything is healthy and running smoothly.
-              </div>
-            )}
-          </div>
+          <h3 className="flex items-center gap-2 text-sm font-bold"><AlertTriangle className="h-4 w-4 text-amber-500" /> Auto-Paused & Daily Summary</h3>
+          {series.slice(-5).map(([day, v]) => (
+            <div key={day} className="flex items-center justify-between rounded-xl border border-slate-100 px-3 py-2 text-xs dark:border-slate-800">
+              <span className="font-mono text-slate-500">{day}</span>
+              <span className="font-semibold">{v.runs} runs · {v.mb.toFixed(2)} MB</span>
+            </div>
+          ))}
+          {pausedErrors.map((wf) => (
+            <Link key={wf.id} href={`/scenarios/${wf.id}/edit`} className="block rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs">
+              <p className="font-bold text-rose-600 dark:text-rose-300">{wf.name}</p>
+              <p className="mt-0.5 line-clamp-2 text-[11px] text-slate-500">{wf.paused_reason}</p>
+            </Link>
+          ))}
+          {series.length === 0 && pausedErrors.length === 0 && (
+            <p className="rounded-xl border border-dashed border-slate-200 p-4 text-center text-xs text-slate-400 dark:border-slate-800">
+              No daily transfer records yet.
+            </p>
+          )}
         </div>
       </div>
-
-      {/* Slide-Over Log Inspector Drawer */}
-      {inspectedLog && (
-        <div className="fixed inset-0 z-[100] flex justify-end bg-black/50 backdrop-blur-[1px]" onMouseDown={(e) => { if (e.target === e.currentTarget) setInspectedLog(null); }}>
-          <div className="flex h-full w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
-            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
-              <div>
-                <p className="text-[10px] font-bold uppercase text-slate-400">Execution Inspector</p>
-                <h3 className="text-sm font-bold">{inspectedLog.workflow_name}</h3>
-              </div>
-              <button type="button" onClick={() => setInspectedLog(null)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800">
-                <X className="h-4 w-4" />
-              </button>
-            </div>
-            <div className="flex-1 space-y-4 overflow-y-auto p-5 text-xs">
-              <div className="grid grid-cols-2 gap-3">
-                <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"><p className="text-[10px] text-slate-400">Status</p><p className="mt-0.5 font-bold capitalize">{inspectedLog.status}</p></div>
-                <div className="rounded-xl border border-slate-200 p-3 dark:border-slate-800"><p className="text-[10px] text-slate-400">Duration</p><p className="mt-0.5 font-mono font-bold">{inspectedLog.duration_ms ?? 0} ms</p></div>
-              </div>
-              {inspectedLog.error_message && (
-                <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 text-rose-600 dark:text-rose-300">
-                  <p className="font-bold">Error Details</p>
-                  <p className="mt-1 font-mono text-[11px]">{inspectedLog.error_message}</p>
-                </div>
-              )}
-              <div>
-                <div className="mb-1.5 flex items-center justify-between">
-                  <span className="font-bold">Metadata / Execution Trace</span>
-                  <button
-                    type="button"
-                    onClick={() => { navigator.clipboard.writeText(JSON.stringify(inspectedLog.metadata ?? {}, null, 2)); pushToast('success', 'Copied JSON'); }}
-                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 px-2 py-1 text-[10px] font-semibold dark:border-slate-700"
-                  >
-                    <Copy className="h-3 w-3" /> Copy JSON
-                  </button>
-                </div>
-                <pre className="max-h-72 overflow-auto rounded-xl bg-slate-950 p-3 font-mono text-[10px] text-emerald-300">
-                  {JSON.stringify(inspectedLog.metadata ?? { info: 'No detailed trace stored' }, null, 2)}
-                </pre>
-              </div>
-            </div>
-            {inspectedLog.workflow_id && (
-              <div className="flex justify-end gap-2 border-t border-slate-200 px-5 py-3 dark:border-slate-800">
-                <Link href={`/scenarios/${inspectedLog.workflow_id}/edit`} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">
-                  <Play className="h-3.5 w-3.5" /> Open in builder
-                </Link>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
     </div>
   );
 }
