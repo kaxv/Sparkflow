@@ -124,6 +124,15 @@ function AppShellInner({
   const [notifOpen, setNotifOpen] = useState(false);
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
+  if (pathname === '/admin' || pathname.startsWith('/admin/')) {
+    return (
+      <>
+        <AuthSessionSync />
+        {children}
+      </>
+    );
+  }
+
   const isCanvasRoute =
     (pathname.startsWith('/scenarios/') && pathname.endsWith('/edit')) ||
     (pathname.startsWith('/workflows/') && pathname !== '/workflows');
