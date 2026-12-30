@@ -90,6 +90,11 @@ export type ConditionOperator =
   | 'less_than'
   | 'regex';
 
+export interface StepPosition {
+  x: number;
+  y: number;
+}
+
 export interface BranchCondition {
   field: string;
   operator: ConditionOperator;
@@ -101,6 +106,7 @@ export interface RouterBranch {
   label: string;
   mode: 'all' | 'any' | 'always' | 'fallback';
   conditions: BranchCondition[];
+  placeholder_pos?: StepPosition;
   steps: WorkflowStep[];
 }
 
@@ -110,6 +116,10 @@ export interface WorkflowStep {
   label: string;
   config: Record<string, string>;
   disabled?: boolean;
+  position?: StepPosition;
+  note?: string;
+  retry_count?: number;
+  continue_on_error?: boolean;
   branches?: RouterBranch[];
   children?: WorkflowStep[];
 }
@@ -235,6 +245,7 @@ export interface SystemSettings {
   seeded_modules_v1?: boolean;
   seeded_modules_v3?: boolean;
   seeded_modules_v4?: boolean;
+  seeded_modules_v5?: boolean;
   updated_at?: string;
 }
 
@@ -260,6 +271,7 @@ export interface StepTraceEntry {
   branch_label?: string;
   status: 'success' | 'failed' | 'skipped';
   duration_ms: number;
+  attempts?: number;
   output?: Record<string, unknown>;
   error?: string;
 }
