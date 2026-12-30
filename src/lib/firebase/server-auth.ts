@@ -226,18 +226,10 @@ function pemToDerBytes(rawPem: string): Uint8Array {
 
 export async function getFirestoreAccessToken(): Promise<string> {
   const { clientEmail, privateKey: privateKeyPem } = getServiceAccountCredentials();
-
-  if (
-    oauthCache &&
-    oauthCache.clientEmail === clientEmail &&
-    Date.now() < oauthCache.expiresAt
-  ) {
+  if (oauthCache && oauthCache.clientEmail === clientEmail && Date.now() < oauthCache.expiresAt) {
     return oauthCache.token;
   }
-
-  if (oauthInFlight) {
-    return oauthInFlight;
-  }
+  if (oauthInFlight) return oauthInFlight;
 
   oauthInFlight = (async () => {
     const nowSec = Math.floor(Date.now() / 1000);
@@ -249,7 +241,6 @@ export async function getFirestoreAccessToken(): Promise<string> {
       iat: nowSec,
       exp: nowSec + 3600,
     });
-
     const unsignedJwt = `${headerB64}.${claimB64}`;
     const pkcs8Bytes = pemToDerBytes(privateKeyPem);
     const signingKey = await globalThis.crypto.subtle.importKey(
@@ -259,14 +250,12 @@ export async function getFirestoreAccessToken(): Promise<string> {
       false,
       ['sign']
     );
-
     const signatureBuf = await globalThis.crypto.subtle.sign(
       'RSASSA-PKCS1-v1_5',
       signingKey,
       encoder.encode(unsignedJwt) as BufferSource
     );
     const assertion = `${unsignedJwt}.${bytesToBase64Url(new Uint8Array(signatureBuf))}`;
-
     const tokenRes = await fetch(GOOGLE_TOKEN_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
@@ -276,14 +265,12 @@ export async function getFirestoreAccessToken(): Promise<string> {
       }).toString(),
       signal: AbortSignal.timeout(10_000),
     });
-
     const tokenData = (await tokenRes.json().catch(() => ({}))) as {
       access_token?: string;
       expires_in?: number;
       error_description?: string;
       error?: string;
     };
-
     if (!tokenRes.ok || !tokenData.access_token) {
       throw new Error(
         tokenData.error_description ||
@@ -291,7 +278,6 @@ export async function getFirestoreAccessToken(): Promise<string> {
           `Failed to exchange Firebase service account JWT (${tokenRes.status}).`
       );
     }
-
     const expiresInSec = Number(tokenData.expires_in ?? 3600);
     oauthCache = {
       token: tokenData.access_token,
