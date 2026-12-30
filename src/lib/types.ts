@@ -266,6 +266,13 @@ export interface Profile {
   force_logout_at?: string;
   bonus_operations?: number;
   admin_notes?: string;
+  is_unlimited?: boolean;
+  plan_id?: string | null;
+  plan_name?: string;
+  billing_cycle?: string;
+  plan_expires_at?: string | null;
+  operations_used?: number;
+  operations_limit?: number | null;
   alert_settings?: UserAlertSettings;
   created_at: string;
 }
@@ -302,6 +309,13 @@ export interface SystemSettings {
   gmail_relay_url?: string;
   email_api_key?: string;
   email_from?: string;
+  razorpay_enabled?: boolean;
+  razorpay_mode?: 'test' | 'live';
+  razorpay_key_id?: string;
+  razorpay_key_secret?: string;
+  razorpay_webhook_secret?: string;
+  credit_pack_ops?: number;
+  credit_pack_price_inr?: number;
   seeded_modules_v1?: boolean;
   seeded_modules_v3?: boolean;
   seeded_modules_v4?: boolean;
@@ -336,4 +350,32 @@ export interface StepTraceEntry {
   input?: Record<string, unknown>;
   output?: Record<string, unknown>;
   error?: string;
+}
+
+export interface BillingPlan {
+  id: string;
+  name: string;
+  description?: string;
+  price_monthly_inr: number;
+  price_annual_inr: number;
+  ops_quota: number;
+  active_scenarios_limit: number;
+  sort_order?: number;
+  is_active?: boolean;
+  features?: Record<string, boolean>;
+}
+
+export interface BillingTransaction {
+  id: string;
+  user_id: string;
+  user_name?: string;
+  user_email?: string;
+  plan_or_addon: string;
+  credits_to_grant: number;
+  base_amount_inr: number;
+  discount_inr?: number;
+  tax_pct: number;
+  amount_inr: number;
+  status: 'paid' | 'pending' | 'failed';
+  created_at: string;
 }
