@@ -30,6 +30,7 @@ export const DEFAULT_SETTINGS: SystemSettings = {
   seeded_modules_v1: true,
   seeded_modules_v3: true,
   seeded_modules_v4: true,
+  seeded_modules_v5: true,
 };
 
 let isolateBootstrapped = false;
@@ -54,7 +55,7 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
     return freshSettings;
   }
 
-  if (!existing.seeded_modules_v4) {
+  if (!existing.seeded_modules_v5) {
     const existingModules = await fsQuery<ModuleDefinition>('module_definitions', { limit: 500 });
     const existingIds = new Set(existingModules.map((d) => d.id));
 
@@ -87,9 +88,10 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
         seeded_modules_v1: true,
         seeded_modules_v3: true,
         seeded_modules_v4: true,
+        seeded_modules_v5: true,
         updated_at: now,
       },
-      mask: ['seeded_modules_v1', 'seeded_modules_v3', 'seeded_modules_v4', 'updated_at'],
+      mask: ['seeded_modules_v1', 'seeded_modules_v3', 'seeded_modules_v4', 'seeded_modules_v5', 'updated_at'],
     });
 
     await fsBatchCommit(writes);
@@ -99,6 +101,7 @@ async function runSeedCheck(): Promise<SystemSettings | null> {
       seeded_modules_v1: true,
       seeded_modules_v3: true,
       seeded_modules_v4: true,
+      seeded_modules_v5: true,
       updated_at: now,
     };
   }
