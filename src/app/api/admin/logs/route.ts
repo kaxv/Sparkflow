@@ -1,45 +1,47 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getRequestUser } from '@/lib/auth';
-import { maskSecretString, maskSensitiveData } from '@/lib/admin-mask';
-import { fsBatchCommit, fsQuery } from '@/lib/firebase/firestore-rest';
-import type { ExecutionLog } from '@/lib/types';
+import {
+  asRecord,
+  deleteAdminDoc,
+  isRealDoc,
+  requireAdminApi,
+  safeQueryCollection,
+  sortByDateDesc,
+  writeAuditEntry,
+} from '@/lib/admin-firestore';
+import { maskSensitiveData } from '@/lib/admin-mask';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const status = req.nextUrl.searchParams.get('status') || 'all';
-  const rows = await fsQuery<ExecutionLog>('execution_logs', {
-    ...(status !== 'all' ? { where: [{ field: 'status', op: 'EQUAL', value: status }] } : {}),
-    orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
-    limit: 250,
-  });
+  const url = new URL(req.url);
+  const statusFilter = (url.searchParams.get('status') || '').toLowerCase();
+  const limit = Math.min(Math.max(Number(url.searchParams.get('limit') || 200), 10), 500);
 
-  const masked = rows.map((row) => ({
-    ...row,
-    error_message: row.error_message ? maskSecretString(row.error_message) : null,
-    metadata: row.metadata ? maskSensitiveData(row.metadata) : undefined,
-  }));
+  const raw = await safeQueryCollection('execution_logs', { orderByField: 'created_at', limit });
+  let logs = sortByDateDesc(raw.filter(isRealDoc));
 
-  return NextResponse.json(masked);
+  if (statusFilter && statusFilter !== 'all') {
+    logs = logs.filter((l) => String(l.status || '').toLowerCase() === statusFilter);
+  }
+
+  const maskedLogs = logs.map((l) => maskSensitiveData(l));
+  return NextResponse.json({ items: maskedLogs, logs: maskedLogs });
 }
 
 export async function DELETE(req: NextRequest) {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const days = Number(req.nextUrl.searchParams.get('days') ?? '30');
-  const cutoffMs = days > 0 ? Date.now() - days * 86400 * 1000 : Date.now() + 86400 * 1000;
-  const rows = await fsQuery<ExecutionLog>('execution_logs', { limit: 400 });
-  const toDelete = rows.filter((r) => {
-    const ts = r.created_at ? new Date(r.created_at).getTime() : 0;
-    return days === 0 || (ts > 0 && ts < cutoffMs);
-  });
+  const url = new URL(req.url);
+  const body = asRecord(await req.json().catch(() => ({})));
+  const id = (url.searchParams.get('id') || String(body.id || '')).trim();
+  if (!id) return NextResponse.json({ error: 'Log ID is required' }, { status: 400 });
 
-  await fsBatchCommit(toDelete.map((r) => ({ type: 'delete' as const, path: `execution_logs/${r.id}` })));
-  return NextResponse.json({ ok: true, deleted: toDelete.length });
+  const mode = await deleteAdminDoc('execution_logs', id);
+  const actor = asRecord(auth.user.profile);
+  await writeAuditEntry(String(actor.email || ''), auth.user.userId, 'execution_log.deleted', `execution_logs/${id}`, { id }, null);
+  return NextResponse.json({ ok: true, mode, id });
 }
