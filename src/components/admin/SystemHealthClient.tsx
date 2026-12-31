@@ -17,10 +17,30 @@ import type { SystemHealthPayload } from '@/app/api/admin/health/route';
 import type { ExecutionLog, ManagedWebhook, SystemSettings, Workflow } from '@/lib/types';
 import { useAdmin } from './AdminProvider';
 
-export function SystemHealthClient({ initialData }: { initialData: SystemHealthPayload }) {
+const EMPTY_HEALTH: SystemHealthPayload = {
+  firestoreLatencyMs: 0,
+  firestoreStatus: 'degraded',
+  globalCronPaused: false,
+  maintenanceMode: false,
+  activeIncident: false,
+  activeIncidentNote: '',
+  autoPausedWorkflows: 0,
+  queues: [],
+  recentErrors: [],
+  checkedAt: new Date(0).toISOString(),
+};
+
+export function SystemHealthClient({ initialData }: { initialData?: SystemHealthPayload | null }) {
   const { recordAudit, pushToast } = useAdmin();
-  const [data, setData] = useState<SystemHealthPayload>(initialData);
-  const [incidentNote, setIncidentNote] = useState(initialData.activeIncidentNote);
+  const safeInitial: SystemHealthPayload = {
+    ...EMPTY_HEALTH,
+    ...(initialData ?? {}),
+    queues: Array.isArray(initialData?.queues) ? initialData.queues : [],
+    recentErrors: Array.isArray(initialData?.recentErrors) ? initialData.recentErrors : [],
+  };
+
+  const [data, setData] = useState<SystemHealthPayload>(safeInitial);
+  const [incidentNote, setIncidentNote] = useState(safeInitial.activeIncidentNote);
   const [refreshing, setRefreshing] = useState(false);
   const [savingFlag, setSavingFlag] = useState<string | null>(null);
 
@@ -29,15 +49,20 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
     try {
       const res = await fetch('/api/admin/health');
       if (!res.ok) return;
-      const fresh = (await res.json()) as SystemHealthPayload;
-      setData(fresh);
-      setIncidentNote(fresh.activeIncidentNote);
+      const fresh = (await res.json()) as Partial<SystemHealthPayload>;
+      const merged: SystemHealthPayload = {
+        ...EMPTY_HEALTH,
+        ...fresh,
+        queues: Array.isArray(fresh.queues) ? fresh.queues : [],
+        recentErrors: Array.isArray(fresh.recentErrors) ? fresh.recentErrors : [],
+      };
+      setData(merged);
+      setIncidentNote(merged.activeIncidentNote);
     } finally {
       setRefreshing(false);
     }
   }, []);
 
-  // Real-time Firestore onSnapshot listeners
   useEffect(() => {
     let active = true;
     const unsubs: (() => void)[] = [];
@@ -49,7 +74,7 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
         if (!active) return;
         const db = getFirebaseDb();
 
-        let latestLogs: ExecutionLog[] = initialData.recentErrors;
+        let latestLogs: ExecutionLog[] = safeInitial.recentErrors;
         let latestWorkflows: Workflow[] = [];
         let latestWebhooks: ManagedWebhook[] = [];
 
@@ -59,48 +84,52 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
           const failedRuns = latestLogs.filter((l) => l.status === 'failed').length;
           const warningRuns = latestLogs.filter((l) => l.status === 'warning').length;
           const activeListeningWebhooks = latestWebhooks.filter((w) => w.is_detecting).length;
-          const pausedWithError = latestWorkflows.filter(
+          const autoPausedWorkflows = latestWorkflows.filter(
             (w) => !w.is_active && Boolean(w.paused_reason)
           ).length;
           const activeWorkflows = latestWorkflows.filter((w) => w.is_active).length;
 
-          setData((prev) => ({
-            ...prev,
-            queues: [
-              {
-                id: 'running_executions',
-                label: 'Running Executions',
-                count: runningRuns,
-                detail: `${activeWorkflows} active scenario(s)`,
-                status: runningRuns > 50 ? 'warning' : 'healthy',
-              },
-              {
-                id: 'failed_executions',
-                label: 'Failed Runs (Last 200)',
-                count: failedRuns,
-                detail: `${warningRuns} warning(s)`,
-                status: failedRuns > 25 ? 'critical' : failedRuns > 0 ? 'warning' : 'healthy',
-              },
-              {
-                id: 'auto_paused_scenarios',
-                label: 'Auto-Paused Scenarios',
-                count: pausedWithError,
-                detail: 'Stopped due to error threshold',
-                status: pausedWithError > 0 ? 'warning' : 'healthy',
-              },
-              {
-                id: 'webhook_listeners',
-                label: 'Active Webhook Listeners',
-                count: activeListeningWebhooks,
-                detail: `${latestWebhooks.length} total managed webhook(s)`,
-                status: 'healthy',
-              },
-            ],
-            recentErrors: latestLogs
-              .filter((l) => l.status === 'failed' || l.status === 'warning')
-              .slice(0, 30),
-            checkedAt: new Date().toISOString(),
-          }));
+          setData((prev) => {
+            const base = prev ?? EMPTY_HEALTH;
+            return {
+              ...base,
+              autoPausedWorkflows,
+              queues: [
+                {
+                  id: 'running_executions',
+                  label: 'Running Executions',
+                  count: runningRuns,
+                  detail: `${activeWorkflows} active scenario(s)`,
+                  status: runningRuns > 50 ? 'warning' : 'healthy',
+                },
+                {
+                  id: 'failed_executions',
+                  label: 'Failed Runs (Last 200)',
+                  count: failedRuns,
+                  detail: `${warningRuns} warning(s)`,
+                  status: failedRuns > 25 ? 'critical' : failedRuns > 0 ? 'warning' : 'healthy',
+                },
+                {
+                  id: 'auto_paused_scenarios',
+                  label: 'Auto-Paused Scenarios',
+                  count: autoPausedWorkflows,
+                  detail: 'Stopped due to error threshold',
+                  status: autoPausedWorkflows > 0 ? 'warning' : 'healthy',
+                },
+                {
+                  id: 'webhook_listeners',
+                  label: 'Active Webhook Listeners',
+                  count: activeListeningWebhooks,
+                  detail: `${latestWebhooks.length} total managed webhook(s)`,
+                  status: 'healthy',
+                },
+              ],
+              recentErrors: latestLogs
+                .filter((l) => l.status === 'failed' || l.status === 'warning')
+                .slice(0, 30),
+              checkedAt: new Date().toISOString(),
+            };
+          });
         };
 
         unsubs.push(
@@ -143,7 +172,7 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
               if (!active || !snap.exists()) return;
               const sys = snap.data() as Partial<SystemSettings>;
               setData((prev) => ({
-                ...prev,
+                ...(prev ?? EMPTY_HEALTH),
                 globalCronPaused: Boolean(sys.global_cron_paused),
                 maintenanceMode: Boolean(sys.maintenance_mode),
                 activeIncident: Boolean(sys.active_incident),
@@ -161,7 +190,7 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
       active = false;
       for (const u of unsubs) u();
     };
-  }, [initialData.recentErrors]);
+  }, [safeInitial.recentErrors]);
 
   async function updateFlags(
     patch: Partial<
@@ -183,23 +212,26 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
         pushToast('error', 'Failed to update system health setting');
         return;
       }
-      setData((prev) => ({
-        ...prev,
-        globalCronPaused:
-          typeof patch.global_cron_paused === 'boolean'
-            ? patch.global_cron_paused
-            : prev.globalCronPaused,
-        maintenanceMode:
-          typeof patch.maintenance_mode === 'boolean'
-            ? patch.maintenance_mode
-            : prev.maintenanceMode,
-        activeIncident:
-          typeof patch.active_incident === 'boolean' ? patch.active_incident : prev.activeIncident,
-        activeIncidentNote:
-          typeof patch.active_incident_note === 'string'
-            ? patch.active_incident_note
-            : prev.activeIncidentNote,
-      }));
+      setData((prev) => {
+        const base = prev ?? EMPTY_HEALTH;
+        return {
+          ...base,
+          globalCronPaused:
+            typeof patch.global_cron_paused === 'boolean'
+              ? patch.global_cron_paused
+              : base.globalCronPaused,
+          maintenanceMode:
+            typeof patch.maintenance_mode === 'boolean'
+              ? patch.maintenance_mode
+              : base.maintenanceMode,
+          activeIncident:
+            typeof patch.active_incident === 'boolean' ? patch.active_incident : base.activeIncident,
+          activeIncidentNote:
+            typeof patch.active_incident_note === 'string'
+              ? patch.active_incident_note
+              : base.activeIncidentNote,
+        };
+      });
       recordAudit('system_health.updated', 'system_settings/global', null, patch);
       pushToast('success', 'System health settings updated');
     } finally {
@@ -207,20 +239,22 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
     }
   }
 
+  const current = data ?? EMPTY_HEALTH;
+
   return (
     <div className="mx-auto max-w-[1440px] space-y-5">
-      {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
         <div>
           <h1 className="flex items-center gap-2 text-base font-extrabold">
             <Activity className="h-5 w-5 text-emerald-500" /> System Health &amp; Queues
           </h1>
           <p className="text-xs text-slate-500">
-            Live Firestore latency: <b>{data.firestoreLatencyMs} ms</b> · Status:{' '}
-            <b className={data.firestoreStatus === 'healthy' ? 'text-emerald-500' : 'text-rose-500'}>
-              {data.firestoreStatus}
+            Live Firestore latency: <b>{current.firestoreLatencyMs} ms</b> · Status:{' '}
+            <b className={current.firestoreStatus === 'healthy' ? 'text-emerald-500' : 'text-rose-500'}>
+              {current.firestoreStatus}
             </b>{' '}
-            · Updated {new Date(data.checkedAt).toLocaleTimeString('en-IN')}
+            · Auto-paused: <b>{current.autoPausedWorkflows ?? 0}</b> · Updated{' '}
+            {new Date(current.checkedAt || Date.now()).toLocaleTimeString('en-IN')}
           </p>
         </div>
 
@@ -233,9 +267,8 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
         </button>
       </div>
 
-      {/* Live Queue Cards */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {data.queues.map((q) => (
+        {(current.queues ?? []).map((q) => (
           <div
             key={q.id}
             className="rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
@@ -258,7 +291,6 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
         ))}
       </div>
 
-      {/* Controls: Cron / Maintenance / Incident Banner */}
       <div className="grid gap-4 lg:grid-cols-2">
         <div className="space-y-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
           <h2 className="flex items-center gap-2 text-sm font-bold">
@@ -269,38 +301,38 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
               type="button"
               disabled={savingFlag === 'cron'}
               onClick={() =>
-                void updateFlags({ global_cron_paused: !data.globalCronPaused }, 'cron')
+                void updateFlags({ global_cron_paused: !current.globalCronPaused }, 'cron')
               }
               className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ${
-                data.globalCronPaused
+                current.globalCronPaused
                   ? 'bg-amber-500 text-slate-950'
                   : 'border border-slate-200 hover:border-amber-500 dark:border-slate-700'
               }`}
             >
               {savingFlag === 'cron' ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : data.globalCronPaused ? (
+              ) : current.globalCronPaused ? (
                 <PlayCircle className="h-3.5 w-3.5" />
               ) : (
                 <PauseCircle className="h-3.5 w-3.5" />
               )}
-              {data.globalCronPaused ? 'Resume Global Cron' : 'Pause Global Cron'}
+              {current.globalCronPaused ? 'Resume Global Cron' : 'Pause Global Cron'}
             </button>
 
             <button
               type="button"
               disabled={savingFlag === 'maintenance'}
               onClick={() =>
-                void updateFlags({ maintenance_mode: !data.maintenanceMode }, 'maintenance')
+                void updateFlags({ maintenance_mode: !current.maintenanceMode }, 'maintenance')
               }
               className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold ${
-                data.maintenanceMode
+                current.maintenanceMode
                   ? 'bg-rose-600 text-white'
                   : 'border border-slate-200 hover:border-rose-500 dark:border-slate-700'
               }`}
             >
               <Wrench className="h-3.5 w-3.5" />
-              {data.maintenanceMode ? 'Maintenance Mode: ON' : 'Maintenance Mode: OFF'}
+              {current.maintenanceMode ? 'Maintenance Mode: ON' : 'Maintenance Mode: OFF'}
             </button>
           </div>
         </div>
@@ -314,15 +346,15 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
               type="button"
               disabled={savingFlag === 'incident'}
               onClick={() =>
-                void updateFlags({ active_incident: !data.activeIncident }, 'incident')
+                void updateFlags({ active_incident: !current.activeIncident }, 'incident')
               }
               className={`rounded-full px-3 py-1 text-[10px] font-bold ${
-                data.activeIncident
+                current.activeIncident
                   ? 'bg-rose-500/15 text-rose-500'
                   : 'bg-emerald-500/15 text-emerald-600'
               }`}
             >
-              {data.activeIncident ? 'Incident Active' : 'All Clear'}
+              {current.activeIncident ? 'Incident Active' : 'All Clear'}
             </button>
           </div>
           <div className="flex gap-2">
@@ -344,13 +376,12 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
         </div>
       </div>
 
-      {/* Recent Failed / Warning Executions */}
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3 dark:border-slate-800">
           <h2 className="text-sm font-bold">
-            Recent Failed &amp; Warning Runs ({data.recentErrors.length})
+            Recent Failed &amp; Warning Runs ({(current.recentErrors ?? []).length})
           </h2>
-          {data.recentErrors.length === 0 && (
+          {(current.recentErrors ?? []).length === 0 && (
             <span className="inline-flex items-center gap-1 text-xs text-emerald-500">
               <CheckCircle2 className="h-3.5 w-3.5" /> No errors
             </span>
@@ -366,7 +397,7 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {data.recentErrors.map((err) => (
+            {(current.recentErrors ?? []).map((err) => (
               <tr key={err.id}>
                 <td className="px-4 py-2.5 whitespace-nowrap text-[11px] text-slate-400">
                   {err.created_at ? new Date(err.created_at).toLocaleString('en-IN') : '—'}
@@ -388,7 +419,7 @@ export function SystemHealthClient({ initialData }: { initialData: SystemHealthP
                 </td>
               </tr>
             ))}
-            {data.recentErrors.length === 0 && (
+            {(current.recentErrors ?? []).length === 0 && (
               <tr>
                 <td colSpan={4} className="px-4 py-8 text-center text-slate-400">
                   No failed or warning executions in the last 200 logs.
