@@ -8,6 +8,14 @@ import type { Profile } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
+function safeText(value: unknown, fallback: string): string {
+  if (typeof value === 'string') {
+    const trimmed = value.trim();
+    return trimmed.length > 0 ? trimmed : fallback;
+  }
+  return fallback;
+}
+
 export default async function AdminLayout({ children }: { children: ReactNode }) {
   let session: { userId: string; profile: Profile } | null = null;
   let loadError: string | null = null;
@@ -21,8 +29,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
       getSystemSettings().catch(() => null),
     ]);
     session = sess;
-    if (sys) {
-      siteName = sys.site_name || 'Sparkflow';
+    if (sys && typeof sys === 'object') {
+      siteName = safeText(sys.site_name, 'Sparkflow');
       maintenanceMode = Boolean(sys.maintenance_mode);
       globalCronPaused = Boolean(sys.global_cron_paused);
     }
@@ -30,14 +38,26 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     loadError = err instanceof Error ? err.message : String(err);
   }
 
-  if (loadError) return <PageErrorBanner title="Admin Auth Load Error" message={loadError} />;
-  if (!session) redirect('/login');
-  if (session.profile.role !== 'admin') redirect('/dashboard');
+  if (loadError) {
+    return <PageErrorBanner title="Admin Auth Load Error" message={loadError} />;
+  }
+
+  if (!session || !session.profile) {
+    redirect('/login');
+  }
+
+  const role = safeText(session.profile.role, 'user');
+  if (role !== 'admin') {
+    redirect('/dashboard');
+  }
+
+  const adminEmail = safeText(session.profile.email, 'admin@sparkflow.local');
+  const adminName = safeText(session.profile.full_name, adminEmail);
 
   return (
     <AdminShell
-      adminEmail={session.profile.email}
-      adminName={session.profile.full_name || session.profile.email}
+      adminEmail={adminEmail}
+      adminName={adminName}
       siteName={siteName}
       maintenanceMode={maintenanceMode}
       globalCronPaused={globalCronPaused}
