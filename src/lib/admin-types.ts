@@ -297,8 +297,19 @@ export interface AdminHealthResponse {
   }[];
   runtime: {
     workerRuntime: string;
-    webhookListenerStatus: 'Operational' | 'Degraded';
+    webhookListenerStatus: string;
     cronSchedulerLagSec: number;
     queueDepth: number;
   };
+  collections?: AdminCollectionStatus[];
+}
+
+export interface AdminCollectionStatus {
+  name: string;
+  section: string;
+  mode: 'core' | 'admin' | 'config';
+  exists: boolean;
+  autoCreated: boolean;
+  realDocCount: number;
+  lastCheckedAt: string;
 }
