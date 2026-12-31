@@ -7,6 +7,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   CreditCard,
+  Loader2,
   PauseCircle,
   PlayCircle,
   RefreshCw,
@@ -15,13 +16,7 @@ import {
   Workflow as WorkflowIcon,
   Wrench,
 } from 'lucide-react';
-import type {
-  BillingTransaction,
-  ExecutionLog,
-  Profile,
-  SystemSettings,
-  Workflow,
-} from '@/lib/types';
+import type { BillingTransaction, ExecutionLog } from '@/lib/types';
 import { useAdmin } from './AdminProvider';
 
 export interface AdminOverviewStats {
@@ -60,170 +55,43 @@ function formatDateSafe(value?: string | null): string {
   return Number.isNaN(d.getTime()) ? '—' : d.toLocaleString('en-IN');
 }
 
-export function AdminDashboardClient({
-  initialStats,
-  initialLogs,
-  initialTransactions,
-}: {
-  initialStats?: Partial<AdminOverviewStats> | null;
-  initialLogs?: ExecutionLog[] | null;
-  initialTransactions?: BillingTransaction[] | null;
-}) {
-  const { recordAudit, pushToast } = useAdmin();
-  const safeInitialStats: AdminOverviewStats = { ...EMPTY_STATS, ...(initialStats ?? {}) };
-  const safeInitialLogs = Array.isArray(initialLogs) ? initialLogs : [];
-  const safeInitialTransactions = Array.isArray(initialTransactions) ? initialTransactions : [];
-
-  const [stats, setStats] = useState<AdminOverviewStats>(safeInitialStats);
-  const [logs, setLogs] = useState<ExecutionLog[]>(safeInitialLogs);
-  const [transactions, setTransactions] = useState<BillingTransaction[]>(safeInitialTransactions);
+export function AdminDashboardClient() {
+  const adminCtx = useAdmin();
+  const [stats, setStats] = useState<AdminOverviewStats>(EMPTY_STATS);
+  const [logs, setLogs] = useState<ExecutionLog[]>([]);
+  const [transactions, setTransactions] = useState<BillingTransaction[]>([]);
+  const [loading, setLoading] = useState(true);
   const [busyToggle, setBusyToggle] = useState<'cron' | 'maintenance' | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const refreshOverview = useCallback(async () => {
-    setRefreshing(true);
+  const loadOverview = useCallback(async (isRefresh = false) => {
+    if (isRefresh) setRefreshing(true);
     try {
-      const res = await fetch('/api/admin/overview');
+      const res = await fetch('/api/admin/overview', { cache: 'no-store' });
       if (!res.ok) return;
       const data = (await res.json()) as {
         stats?: Partial<AdminOverviewStats>;
         recentLogs?: ExecutionLog[];
         recentTransactions?: BillingTransaction[];
       };
-      setStats((prev) => ({ ...EMPTY_STATS, ...prev, ...(data.stats ?? {}) }));
-      setLogs(Array.isArray(data.recentLogs) ? data.recentLogs : []);
-      setTransactions(Array.isArray(data.recentTransactions) ? data.recentTransactions : []);
+      setStats({ ...EMPTY_STATS, ...(data?.stats ?? {}) });
+      setLogs(Array.isArray(data?.recentLogs) ? data.recentLogs : []);
+      setTransactions(Array.isArray(data?.recentTransactions) ? data.recentTransactions : []);
+    } catch {
+      // keep safe defaults
     } finally {
+      setLoading(false);
       setRefreshing(false);
     }
   }, []);
 
   useEffect(() => {
-    let active = true;
-    const unsubs: (() => void)[] = [];
-
-    void (async () => {
-      try {
-        const [{ collection, doc, limit, onSnapshot, orderBy, query }, { getFirebaseDb }] =
-          await Promise.all([import('firebase/firestore'), import('@/lib/firebase/client')]);
-        if (!active) return;
-        const db = getFirebaseDb();
-
-        let latestProfiles: Profile[] = [];
-        let latestWorkflows: Workflow[] = [];
-        let latestLogs: ExecutionLog[] = safeInitialLogs;
-        let latestTx: BillingTransaction[] = safeInitialTransactions;
-        let latestSys: Partial<SystemSettings> | null = null;
-
-        const recompute = () => {
-          if (!active) return;
-          const paidRevenueInr = latestTx
-            .filter((t) => t?.status === 'paid')
-            .reduce(
-              (sum, t) => sum + (Number.isFinite(Number(t?.amount_inr)) ? Number(t.amount_inr) : 0),
-              0
-            );
-          const autoPausedWorkflows = latestWorkflows.filter(
-            (w) => !w?.is_active && Boolean(w?.paused_reason)
-          ).length;
-
-          setStats((prev) => {
-            const base = { ...EMPTY_STATS, ...(prev ?? {}) };
-            return {
-              totalUsers: latestProfiles.length || base.totalUsers,
-              blockedUsers: latestProfiles.filter(
-                (p) =>
-                  p?.is_blocked ||
-                  p?.account_status === 'banned' ||
-                  p?.account_status === 'suspended'
-              ).length,
-              totalWorkflows: latestWorkflows.length || base.totalWorkflows,
-              activeWorkflows: latestWorkflows.filter((w) => Boolean(w?.is_active)).length,
-              autoPausedWorkflows,
-              totalLogs: latestLogs.length,
-              successRuns: latestLogs.filter((l) => l?.status === 'success').length,
-              failedRuns: latestLogs.filter((l) => l?.status === 'failed').length,
-              paidRevenueInr,
-              globalCronPaused: Boolean(latestSys?.global_cron_paused ?? base.globalCronPaused),
-              maintenanceMode: Boolean(latestSys?.maintenance_mode ?? base.maintenanceMode),
-              razorpayEnabled:
-                latestSys !== null
-                  ? Boolean(latestSys.razorpay_enabled && latestSys.razorpay_key_id)
-                  : base.razorpayEnabled,
-            };
-          });
-        };
-
-        unsubs.push(
-          onSnapshot(
-            collection(db, 'profiles'),
-            (snap) => {
-              latestProfiles = snap.docs.map((d) => ({ ...(d.data() as Profile), id: d.id }));
-              recompute();
-            },
-            () => {}
-          )
-        );
-
-        unsubs.push(
-          onSnapshot(
-            collection(db, 'workflows'),
-            (snap) => {
-              latestWorkflows = snap.docs.map((d) => ({ ...(d.data() as Workflow), id: d.id }));
-              recompute();
-            },
-            () => {}
-          )
-        );
-
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'execution_logs'), orderBy('created_at', 'desc'), limit(200)),
-            (snap) => {
-              latestLogs = snap.docs.map((d) => ({ ...(d.data() as ExecutionLog), id: d.id }));
-              setLogs(latestLogs.slice(0, 25));
-              recompute();
-            },
-            () => {}
-          )
-        );
-
-        unsubs.push(
-          onSnapshot(
-            query(collection(db, 'transactions'), orderBy('created_at', 'desc'), limit(200)),
-            (snap) => {
-              latestTx = snap.docs.map((d) => ({ ...(d.data() as BillingTransaction), id: d.id }));
-              setTransactions(latestTx.slice(0, 25));
-              recompute();
-            },
-            () => {}
-          )
-        );
-
-        unsubs.push(
-          onSnapshot(
-            doc(db, 'system_settings', 'global'),
-            (snap) => {
-              if (!active || !snap.exists()) return;
-              latestSys = snap.data() as Partial<SystemSettings>;
-              recompute();
-            },
-            () => {}
-          )
-        );
-      } catch {}
-    })();
-
-    return () => {
-      active = false;
-      for (const u of unsubs) u();
-    };
-  }, [safeInitialLogs, safeInitialTransactions]);
+    void loadOverview(false);
+  }, [loadOverview]);
 
   async function toggleGlobalFlag(kind: 'cron' | 'maintenance') {
     setBusyToggle(kind);
-    const current = { ...EMPTY_STATS, ...(stats ?? {}) };
-    const nextVal = kind === 'cron' ? !current.globalCronPaused : !current.maintenanceMode;
+    const nextVal = kind === 'cron' ? !stats.globalCronPaused : !stats.maintenanceMode;
     try {
       const res = await fetch('/api/admin/settings', {
         method: 'PATCH',
@@ -233,7 +101,7 @@ export function AdminDashboardClient({
         ),
       });
       if (!res.ok) {
-        pushToast('error', 'Failed to update system flag');
+        adminCtx?.pushToast?.('error', 'Failed to update system flag');
         return;
       }
       setStats((prev) => ({
@@ -243,13 +111,13 @@ export function AdminDashboardClient({
           ? { globalCronPaused: nextVal }
           : { maintenanceMode: nextVal }),
       }));
-      recordAudit(
+      adminCtx?.recordAudit?.(
         kind === 'cron' ? 'system.cron_toggled' : 'system.maintenance_toggled',
         'system_settings/global',
         null,
         { [kind]: nextVal }
       );
-      pushToast(
+      adminCtx?.pushToast?.(
         'success',
         kind === 'cron'
           ? nextVal
@@ -264,11 +132,18 @@ export function AdminDashboardClient({
     }
   }
 
-  const currentStats = { ...EMPTY_STATS, ...(stats ?? {}) };
   const successRate =
-    currentStats.totalLogs > 0
-      ? Math.round((currentStats.successRuns / currentStats.totalLogs) * 100)
-      : 0;
+    stats.totalLogs > 0 ? Math.round((stats.successRuns / stats.totalLogs) * 100) : 0;
+
+  if (loading) {
+    return (
+      <div className="flex min-h-[50vh] items-center justify-center">
+        <div className="inline-flex items-center gap-2 text-sm text-slate-500">
+          <Loader2 className="h-4 w-4 animate-spin text-indigo-500" /> Loading Admin Overview...
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-5">
@@ -278,7 +153,7 @@ export function AdminDashboardClient({
             <ShieldCheck className="h-5 w-5 text-amber-500" /> Admin Control Overview
           </h1>
           <p className="text-xs text-slate-500">
-            Real-time Firestore telemetry · Auto-paused scenarios: <b>{currentStats.autoPausedWorkflows}</b>
+            Live data · Auto-paused scenarios: <b>{stats.autoPausedWorkflows ?? 0}</b>
           </p>
         </div>
 
@@ -288,17 +163,17 @@ export function AdminDashboardClient({
             disabled={busyToggle === 'cron'}
             onClick={() => void toggleGlobalFlag('cron')}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
-              currentStats.globalCronPaused
+              stats.globalCronPaused
                 ? 'bg-amber-500 text-slate-950'
                 : 'border border-slate-200 text-slate-700 hover:border-amber-500 dark:border-slate-700 dark:text-slate-200'
             }`}
           >
-            {currentStats.globalCronPaused ? (
+            {stats.globalCronPaused ? (
               <PlayCircle className="h-3.5 w-3.5" />
             ) : (
               <PauseCircle className="h-3.5 w-3.5" />
             )}
-            {currentStats.globalCronPaused ? 'Resume Cron' : 'Pause All Cron'}
+            {stats.globalCronPaused ? 'Resume Cron' : 'Pause All Cron'}
           </button>
 
           <button
@@ -306,18 +181,18 @@ export function AdminDashboardClient({
             disabled={busyToggle === 'maintenance'}
             onClick={() => void toggleGlobalFlag('maintenance')}
             className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold ${
-              currentStats.maintenanceMode
+              stats.maintenanceMode
                 ? 'bg-rose-600 text-white'
                 : 'border border-slate-200 text-slate-700 hover:border-rose-500 dark:border-slate-700 dark:text-slate-200'
             }`}
           >
             <Wrench className="h-3.5 w-3.5" />
-            {currentStats.maintenanceMode ? 'Maintenance: ON' : 'Maintenance: OFF'}
+            {stats.maintenanceMode ? 'Maintenance: ON' : 'Maintenance: OFF'}
           </button>
 
           <button
             type="button"
-            onClick={() => void refreshOverview()}
+            onClick={() => void loadOverview(true)}
             className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold hover:border-indigo-500 dark:border-slate-700"
           >
             <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} /> Refresh
@@ -331,9 +206,9 @@ export function AdminDashboardClient({
             <span>Users</span>
             <Users className="h-4 w-4 text-indigo-500" />
           </div>
-          <p className="mt-1.5 font-mono text-2xl font-black">{currentStats.totalUsers}</p>
+          <p className="mt-1.5 font-mono text-2xl font-black">{stats.totalUsers}</p>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            {currentStats.blockedUsers} suspended / banned
+            {stats.blockedUsers} suspended / banned
           </p>
         </div>
 
@@ -343,13 +218,11 @@ export function AdminDashboardClient({
             <WorkflowIcon className="h-4 w-4 text-emerald-500" />
           </div>
           <p className="mt-1.5 font-mono text-2xl font-black">
-            {currentStats.activeWorkflows}{' '}
-            <span className="text-sm font-normal text-slate-400">
-              / {currentStats.totalWorkflows}
-            </span>
+            {stats.activeWorkflows}{' '}
+            <span className="text-sm font-normal text-slate-400">/ {stats.totalWorkflows}</span>
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            {currentStats.autoPausedWorkflows} auto-paused
+            {stats.autoPausedWorkflows ?? 0} auto-paused
           </p>
         </div>
 
@@ -360,8 +233,7 @@ export function AdminDashboardClient({
           </div>
           <p className="mt-1.5 font-mono text-2xl font-black">{successRate}%</p>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            {currentStats.successRuns} ok · {currentStats.failedRuns} failed (last{' '}
-            {currentStats.totalLogs})
+            {stats.successRuns} ok · {stats.failedRuns} failed (last {stats.totalLogs})
           </p>
         </div>
 
@@ -371,10 +243,10 @@ export function AdminDashboardClient({
             <CreditCard className="h-4 w-4 text-amber-500" />
           </div>
           <p className="mt-1.5 font-mono text-2xl font-black">
-            ₹{currentStats.paidRevenueInr.toLocaleString('en-IN')}
+            ₹{Number(stats.paidRevenueInr || 0).toLocaleString('en-IN')}
           </p>
           <p className="mt-0.5 text-[11px] text-slate-400">
-            Razorpay: {currentStats.razorpayEnabled ? 'Configured' : 'Not configured'}
+            Razorpay: {stats.razorpayEnabled ? 'Configured' : 'Not configured'}
           </p>
         </div>
       </div>
