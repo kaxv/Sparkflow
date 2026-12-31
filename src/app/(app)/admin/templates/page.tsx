@@ -1,5 +1,12 @@
-import { AdminTemplatesCmsClient } from '@/components/admin/AdminTemplatesCmsClient';
+import { redirect } from 'next/navigation';
+import { getSessionProfile } from '@/lib/auth';
+import { AdminTemplatesClient } from '@/components/admin/AdminTemplatesClient';
 
-export default function Page() {
-  return <AdminTemplatesCmsClient />;
+export const dynamic = 'force-dynamic';
+
+export default async function Page() {
+  const session = await getSessionProfile().catch(() => null);
+  if (!session || !session.profile) redirect('/login');
+  if ((session.profile as unknown as Record<string, unknown>).role !== 'admin') redirect('/dashboard');
+  return <AdminTemplatesClient />;
 }
