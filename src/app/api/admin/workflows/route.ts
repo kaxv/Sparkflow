@@ -1,48 +1,73 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getRequestUser } from '@/lib/auth';
-import { fsDeleteDoc, fsGetDoc, fsQuery, fsUpdateDoc } from '@/lib/firebase/firestore-rest';
-import type { Profile, Workflow } from '@/lib/types';
+import {
+  asRecord,
+  deleteAdminDoc,
+  isRealDoc,
+  requireAdminApi,
+  safeQueryCollection,
+  sortByDateDesc,
+  writeAuditEntry,
+} from '@/lib/admin-firestore';
+import { fsGetDoc, fsSetDoc } from '@/lib/firebase/firestore-rest';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const [wfs, profiles] = await Promise.all([
-    fsQuery<Workflow>('workflows', { orderBy: [{ field: 'created_at', direction: 'DESCENDING' }], limit: 200 }),
-    fsQuery<Profile>('profiles', { select: ['email', 'full_name'], limit: 200 }),
+  const [wfRaw, profilesRaw] = await Promise.all([
+    safeQueryCollection('workflows', { limit: 500 }),
+    safeQueryCollection('profiles', { limit: 500 }),
   ]);
-  const emailMap = new Map(profiles.map((p) => [p.id, p.email]));
-  return NextResponse.json(
-    wfs.map((w) => ({
-      id: w.id, name: w.name, user_id: w.user_id, owner_email: emailMap.get(w.user_id) || w.user_id.slice(0, 8),
-      is_active: w.is_active, paused_reason: w.paused_reason ?? null,
-      steps_count: w.steps?.length || 0, success_runs: w.success_runs || 0, failed_runs: w.failed_runs || 0,
-      last_run_at: w.last_run_at ?? null, created_at: w.created_at,
-    }))
-  );
+  const emailMap = new Map<string, string>();
+  for (const p of profilesRaw.filter(isRealDoc)) {
+    emailMap.set(String(p.id || ''), String(p.email || ''));
+  }
+
+  const workflows = sortByDateDesc(wfRaw.filter(isRealDoc)).map((w) => ({
+    ...w,
+    owner_email: emailMap.get(String(w.user_id || '')) || String(w.user_id || ''),
+    steps_count: Array.isArray(w.steps) ? w.steps.length : 0,
+  }));
+
+  return NextResponse.json({ items: workflows, workflows });
 }
 
 export async function PATCH(req: NextRequest) {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  const { id, is_active } = (await req.json()) as { id?: string; is_active?: boolean };
-  if (!id || typeof is_active !== 'boolean') return NextResponse.json({ error: 'id and is_active required' }, { status: 400 });
-  const ex = await fsGetDoc(`workflows/${id}`);
-  if (!ex) return NextResponse.json({ error: 'Not found' }, { status: 404 });
-  await fsUpdateDoc(`workflows/${id}`, { is_active, paused_reason: is_active ? null : 'Paused by Admin', updated_at: new Date().toISOString() });
-  return NextResponse.json({ ok: true });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const body = asRecord(await req.json().catch(() => ({})));
+  const id = String(body.id || '').trim();
+  if (!id) return NextResponse.json({ error: 'Workflow ID required' }, { status: 400 });
+
+  const existing = await fsGetDoc<Record<string, unknown>>(`workflows/${id}`).catch(() => null);
+  if (!existing) return NextResponse.json({ error: 'Workflow not found' }, { status: 404 });
+
+  const patch: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (typeof body.is_active === 'boolean') patch.is_active = body.is_active;
+  if (body.clear_pause_reason === true || body.is_active === true) patch.paused_reason = null;
+  if (typeof body.paused_reason === 'string') patch.paused_reason = body.paused_reason;
+
+  const updated = { ...existing, ...patch };
+  await fsSetDoc(`workflows/${id}`, updated);
+  const actor = asRecord(auth.user.profile);
+  await writeAuditEntry(String(actor.email || ''), auth.user.userId, 'workflow.updated', `workflows/${id}`, null, patch);
+  return NextResponse.json({ ok: true, item: updated });
 }
 
 export async function DELETE(req: NextRequest) {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
-  const id = req.nextUrl.searchParams.get('id');
-  if (!id) return NextResponse.json({ error: 'Missing id' }, { status: 400 });
-  await Promise.all([fsDeleteDoc(`workflows/${id}`), fsDeleteDoc(`workflow_test_listeners/${id}`)]);
-  return NextResponse.json({ ok: true });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
+
+  const url = new URL(req.url);
+  const body = asRecord(await req.json().catch(() => ({})));
+  const id = (url.searchParams.get('id') || String(body.id || '')).trim();
+  if (!id) return NextResponse.json({ error: 'Workflow ID required' }, { status: 400 });
+
+  const mode = await deleteAdminDoc('workflows', id);
+  const actor = asRecord(auth.user.profile);
+  await writeAuditEntry(String(actor.email || ''), auth.user.userId, 'workflow.deleted', `workflows/${id}`, { id }, null);
+  return NextResponse.json({ ok: true, mode, id });
 }
