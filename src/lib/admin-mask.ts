@@ -1,41 +1,39 @@
-const SENSITIVE_KEY_RE = /(secret|token|password|passwd|authorization|auth_header|cookie|api[-_]?key|apikey|private[-_]?key|client[-_]?secret|webhook[-_]?secret|signature|bearer|credential|service[-_]?account|access[-_]?key|refresh[-_]?token|session|app[-_]?password)/i;
+const SENSITIVE_KEY_RE =
+  /(secret|token|password|passwd|api[_-]?key|apikey|authorization|cookie|credential|private[_-]?key|client[_-]?secret|signature|hmac|webhook[_-]?secret|razorpay[_-]?secret)/i;
 
-const TOKEN_VALUE_PATTERNS: RegExp[] = [
-  /Bearer\s+[A-Za-z0-9._~+/=-]{10,}/gi,
-  /eyJ[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{12,}\.[A-Za-z0-9_-]{10,}/g,
-  /\b\d{8,12}:[A-Za-z0-9_-]{30,}\b/g, // Telegram bot tokens
-  /\bsk-[A-Za-z0-9_-]{16,}\b/g, // API keys
-  /\bAIza[0-9A-Za-z_-]{30,}\b/g, // Google API keys
-  /enc:v1:[^\s"']+/g,
-];
+const SECRET_VALUE_RE =
+  /(Bearer\s+[A-Za-z0-9\-._~+/]+=*|sk_(?:live|test)_[A-Za-z0-9]+|pk_(?:live|test)_[A-Za-z0-9]+|AIza[0-9A-Za-z\-_]{20,}|ghp_[0-9A-Za-z]{20,}|re_[0-9A-Za-z_]{16,}|xkeysib-[0-9A-Za-z\-_]{16,}|\b\d{8,12}:[A-Za-z0-9_-]{25,}\b)/gi;
 
 export function maskSecretString(input: string): string {
-  if (!input) return input;
-  let out = input;
-  for (const re of TOKEN_VALUE_PATTERNS) {
-    out = out.replace(re, (m) => {
-      if (m.toLowerCase().startsWith('bearer ')) return 'Bearer ••••••••';
-      if (m.startsWith('enc:v1:')) return 'enc:v1:[MASKED]';
-      return `${m.slice(0, 4)}••••[MASKED]`;
-    });
-  }
-  return out;
+  if (!input || typeof input !== 'string') return '';
+  return input.replace(SECRET_VALUE_RE, (match) => {
+    if (match.toLowerCase().startsWith('bearer ')) {
+      return 'Bearer ••••••••';
+    }
+    if (match.length <= 6) return '••••••••';
+    return `${match.slice(0, 3)}••••••••${match.slice(-2)}`;
+  });
 }
 
-export function maskSensitiveData<T = unknown>(value: T, depth = 0): T {
+export function maskKeyValue(value: string): string {
+  const clean = String(value || '').trim();
+  if (!clean) return '';
+  if (clean.length <= 4) return '••••••••';
+  return `${clean.slice(0, 2)}••••••••${clean.slice(-2)}`;
+}
+
+export function maskSensitiveData<T>(value: T, depth = 0): T {
   if (depth > 8 || value === null || value === undefined) return value;
-  if (typeof value === 'string') {
-    return maskSecretString(value) as unknown as T;
-  }
+  if (typeof value === 'string') return maskSecretString(value) as T;
   if (typeof value !== 'object') return value;
   if (Array.isArray(value)) {
-    return value.map((item) => maskSensitiveData(item, depth + 1)) as unknown as T;
+    return value.map((item) => maskSensitiveData(item, depth + 1)) as T;
   }
   const out: Record<string, unknown> = {};
   for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
     if (SENSITIVE_KEY_RE.test(k)) {
-      if (typeof v === 'string' && v.trim()) {
-        out[k] = v.length > 8 ? `${v.slice(0, 2)}••••••••${v.slice(-2)}` : '••••••••';
+      if (typeof v === 'string') {
+        out[k] = v.length > 0 ? maskKeyValue(v) : '';
       } else if (v === null || v === undefined || v === '') {
         out[k] = v;
       } else {
