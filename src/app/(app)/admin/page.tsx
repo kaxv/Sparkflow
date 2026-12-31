@@ -58,7 +58,14 @@ export default async function AdminDashboardPage() {
 
   const paidRevenueInr = safeTransactions
     .filter((t) => t?.status === 'paid')
-    .reduce((sum, t) => sum + (Number.isFinite(Number(t?.amount_inr)) ? Number(t.amount_inr) : 0), 0);
+    .reduce(
+      (sum, t) => sum + (Number.isFinite(Number(t?.amount_inr)) ? Number(t.amount_inr) : 0),
+      0
+    );
+
+  const autoPausedWorkflows = safeWorkflows.filter(
+    (w) => !w?.is_active && Boolean(w?.paused_reason)
+  ).length;
 
   const initialStats: AdminOverviewStats = {
     totalUsers: safeProfiles.length,
@@ -67,6 +74,7 @@ export default async function AdminDashboardPage() {
     ).length,
     totalWorkflows: safeWorkflows.length,
     activeWorkflows: safeWorkflows.filter((w) => Boolean(w?.is_active)).length,
+    autoPausedWorkflows,
     totalLogs: safeLogs.length,
     successRuns: safeLogs.filter((l) => l?.status === 'success').length,
     failedRuns: safeLogs.filter((l) => l?.status === 'failed').length,
