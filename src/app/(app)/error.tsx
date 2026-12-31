@@ -1,36 +1,36 @@
 'use client';
-import { useEffect, useState } from 'react';
-import { forceFreshReload, isChunkLoadError, reloadOnceForChunkError } from '@/lib/chunk-recovery';
 
-export default function AppError({ error, reset }: { error: Error & { digest?: string }; reset: () => void }) {
-  const chunkErr = isChunkLoadError(error);
-  const [reloading, setReloading] = useState(false);
-
-  useEffect(() => {
-    if (chunkErr && reloadOnceForChunkError()) setReloading(true);
-  }, [chunkErr]);
-
+export default function AdminError({
+  error,
+  reset,
+}: {
+  error: Error & { digest?: string };
+  reset: () => void;
+}) {
   return (
-    <div className="max-w-xl mx-auto my-12 rounded-xl border border-rose-500/40 bg-rose-500/10 p-6 space-y-3 text-rose-700 dark:text-rose-200">
-      <h2 className="text-lg font-bold">{chunkErr ? 'App Update / Chunk Load Error' : 'Page Render Error'}</h2>
-      {chunkErr && (
-        <p className="text-xs">
-          {reloading
-            ? 'Naya version load ho raha hai, page auto-refresh ho raha hai...'
-            : 'Browser purane deployment ka JS chunk load karne ki koshish kar raha hai. Reload Fresh Page dabayein.'}
-        </p>
+    <div className="mx-auto my-10 max-w-lg rounded-2xl border border-rose-500/30 bg-white p-6 text-center dark:bg-slate-900">
+      <h2 className="text-base font-bold text-rose-500">Admin Route Error</h2>
+      <p className="mt-2 font-mono text-xs text-slate-500">
+        {error?.message || 'Failed to decode admin response.'}
+      </p>
+      {error?.digest && (
+        <p className="mt-1 font-mono text-[10px] text-slate-400">Digest: {error.digest}</p>
       )}
-      <p className="font-mono text-xs break-all opacity-90">{error.message || 'Unknown error'}</p>
-      {error.digest && <p className="font-mono text-[11px] opacity-80">Digest: {error.digest}</p>}
-      <div className="flex flex-wrap gap-2 pt-1">
-        <button type="button" onClick={() => forceFreshReload()} className="rounded-lg bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700">
+      <div className="mt-4 flex justify-center gap-2">
+        <button
+          type="button"
+          onClick={() => reset()}
+          className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white"
+        >
+          Try Again
+        </button>
+        <button
+          type="button"
+          onClick={() => window.location.assign('/admin')}
+          className="rounded-xl border border-slate-300 px-4 py-2 text-xs font-semibold dark:border-slate-700"
+        >
           Reload Fresh Page
         </button>
-        {!chunkErr && (
-          <button type="button" onClick={() => reset()} className="rounded-lg bg-rose-600 px-4 py-2 text-xs font-medium text-white hover:bg-rose-700">
-            Try Again
-          </button>
-        )}
       </div>
     </div>
   );
