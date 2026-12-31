@@ -42,7 +42,7 @@ import type {
   InternalAdminRole,
 } from '@/lib/admin-types';
 
-const ADMIN_STORE_KEY = 'sparkflow_admin_state_v8';
+const ADMIN_STORE_KEY = 'sparkflow_admin_state_v9';
 
 export interface AdminLocalState {
   workspaces: AdminWorkspaceRecord[];
@@ -81,7 +81,7 @@ export interface AdminContextValue extends AdminLocalState {
   updateAdminState: (updater: (prev: AdminLocalState) => AdminLocalState) => void;
   recordAudit: (
     actionType: string,
-    targetResource: string,
+    targetResource?: string,
     before?: unknown,
     after?: unknown
   ) => void;
@@ -133,7 +133,7 @@ const DEFAULT_ADMIN_CONTEXT: AdminContextValue = {
   setGlobalCronPaused: () => {},
   health: null,
   refreshHealth: async () => {},
-  hasPerm: () => false,
+  hasPerm: () => true,
   setActiveRolePreview: () => {},
   updateAdminState: () => {},
   recordAudit: () => {},
@@ -200,63 +200,26 @@ export function AdminProvider({
   }, [siteName]);
 
   useEffect(() => {
-    if (typeof maintenanceMode === 'boolean') {
-      setLiveMaintenanceMode(maintenanceMode);
-    } else {
-      setLiveMaintenanceMode(Boolean(initialMaintenanceMode));
-    }
+    setLiveMaintenanceMode(Boolean(maintenanceMode ?? initialMaintenanceMode));
   }, [maintenanceMode, initialMaintenanceMode]);
 
   useEffect(() => {
-    if (typeof globalCronPaused === 'boolean') {
-      setLiveGlobalCronPaused(globalCronPaused);
-    } else {
-      setLiveGlobalCronPaused(Boolean(initialCronPaused));
-    }
+    setLiveGlobalCronPaused(Boolean(globalCronPaused ?? initialCronPaused));
   }, [globalCronPaused, initialCronPaused]);
 
   useEffect(() => {
     try {
-      const raw = window.localStorage.getItem(ADMIN_STORE_KEY);
-      if (!raw) return;
-      const parsed = JSON.parse(raw) as Partial<AdminLocalState>;
-      if (parsed && typeof parsed === 'object') {
-        setState((prev) => ({
-          ...prev,
-          ...parsed,
-          workspaces: Array.isArray(parsed.workspaces) ? parsed.workspaces : prev.workspaces,
-          quotas: Array.isArray(parsed.quotas) ? parsed.quotas : prev.quotas,
-          connectors: Array.isArray(parsed.connectors) ? parsed.connectors : prev.connectors,
-          oauthProviders: Array.isArray(parsed.oauthProviders) ? parsed.oauthProviders : prev.oauthProviders,
-          templates: Array.isArray(parsed.templates) ? parsed.templates : prev.templates,
-          appRequests: Array.isArray(parsed.appRequests) ? parsed.appRequests : prev.appRequests,
-          plans: Array.isArray(parsed.plans) ? parsed.plans : prev.plans,
-          transactions: Array.isArray(parsed.transactions) ? parsed.transactions : prev.transactions,
-          coupons: Array.isArray(parsed.coupons) ? parsed.coupons : prev.coupons,
-          broadcasts: Array.isArray(parsed.broadcasts) ? parsed.broadcasts : prev.broadcasts,
-          notifTemplates: Array.isArray(parsed.notifTemplates) ? parsed.notifTemplates : prev.notifTemplates,
-          tickets: Array.isArray(parsed.tickets) ? parsed.tickets : prev.tickets,
-          staff: Array.isArray(parsed.staff) ? parsed.staff : prev.staff,
-          featureFlags: Array.isArray(parsed.featureFlags) ? parsed.featureFlags : prev.featureFlags,
-          auditEntries: Array.isArray(parsed.auditEntries) ? parsed.auditEntries : prev.auditEntries,
-          activeRolePreview: parsed.activeRolePreview || prev.activeRolePreview,
-        }));
+      const savedRole = window.localStorage.getItem(ADMIN_STORE_KEY);
+      if (savedRole && ['super_admin', 'support', 'billing', 'content'].includes(savedRole)) {
+        setState((prev) => ({ ...prev, activeRolePreview: savedRole as InternalAdminRole }));
       }
     } catch {
-      // ignore corrupted local cache
+      // ignore storage restrictions
     }
   }, []);
 
   const updateAdminState = useCallback((updater: (prev: AdminLocalState) => AdminLocalState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      try {
-        window.localStorage.setItem(ADMIN_STORE_KEY, JSON.stringify(next));
-      } catch {
-        // ignore quota errors
-      }
-      return next;
-    });
+    setState((prev) => updater(prev));
   }, []);
 
   const refreshHealth = useCallback(async () => {
@@ -274,20 +237,20 @@ export function AdminProvider({
     (perm: AdminPermission): boolean => {
       const role = state.activeRolePreview || 'super_admin';
       if (role === 'super_admin') return true;
-      const perms = ROLE_PERMISSIONS?.[role] as unknown;
-      if (Array.isArray(perms)) return perms.includes(perm);
-      if (perms instanceof Set) return perms.has(perm);
-      return false;
+      const perms = ROLE_PERMISSIONS[role] ?? [];
+      return perms.includes(perm);
     },
     [state.activeRolePreview]
   );
 
-  const setActiveRolePreview = useCallback(
-    (role: InternalAdminRole) => {
-      updateAdminState((prev) => ({ ...prev, activeRolePreview: role }));
-    },
-    [updateAdminState]
-  );
+  const setActiveRolePreview = useCallback((role: InternalAdminRole) => {
+    setState((prev) => ({ ...prev, activeRolePreview: role }));
+    try {
+      window.localStorage.setItem(ADMIN_STORE_KEY, role);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -308,41 +271,23 @@ export function AdminProvider({
   );
 
   const recordAudit = useCallback(
-    (actionType: string, targetResource: string, before: unknown = null, after: unknown = null) => {
+    (actionType: string, targetResource = '', before: unknown = null, after: unknown = null) => {
       const safeAction = String(actionType || 'admin.action');
       const safeTarget = String(targetResource || '');
       const maskedBefore = safeMaskObject(before);
       const maskedAfter = safeMaskObject(after);
 
-      void (async () => {
-        try {
-          const res = await fetch('/api/admin/audit-logs', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              action_type: safeAction,
-              target_resource: safeTarget,
-              admin_role: state.activeRolePreview || 'super_admin',
-              before: maskedBefore,
-              after: maskedAfter,
-            }),
-          });
-          if (res.status === 404) {
-            await fetch('/api/admin/audit', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                action: safeAction,
-                target: safeTarget,
-                before: maskedBefore,
-                after: maskedAfter,
-              }),
-            });
-          }
-        } catch {
-          // ignore logging network errors
-        }
-      })();
+      void fetch('/api/admin/audit-logs', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action_type: safeAction,
+          target_resource: safeTarget,
+          admin_role: state.activeRolePreview || 'super_admin',
+          before: maskedBefore,
+          after: maskedAfter,
+        }),
+      }).catch(() => {});
     },
     [state.activeRolePreview]
   );
@@ -421,11 +366,11 @@ export function AdminProvider({
               key={t.id}
               className={`flex items-start gap-2 rounded-xl border px-3.5 py-2.5 text-xs shadow-lg backdrop-blur ${
                 t.kind === 'success'
-                  ? 'border-emerald-500/30 bg-emerald-950/90 text-emerald-100'
+                  ? 'border-emerald-500/30 bg-emerald-950/95 text-emerald-100'
                   : t.kind === 'error'
-                    ? 'border-rose-500/30 bg-rose-950/90 text-rose-100'
+                    ? 'border-rose-500/30 bg-rose-950/95 text-rose-100'
                     : t.kind === 'warning'
-                      ? 'border-amber-500/30 bg-amber-950/90 text-amber-100'
+                      ? 'border-amber-500/30 bg-amber-950/95 text-amber-100'
                       : 'border-slate-600 bg-slate-900/95 text-slate-100'
               }`}
             >
