@@ -4,15 +4,9 @@ import { AdminDashboardClient } from '@/components/admin/AdminDashboardClient';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminDashboardPage() {
+export default async function Page() {
   const session = await getSessionProfile().catch(() => null);
-  if (!session || !session.profile) {
-    redirect('/login');
-  }
-
-  if (session.profile.role !== 'admin') {
-    redirect('/dashboard');
-  }
-
+  if (!session || !session.profile) redirect('/login');
+  if (session.profile.role !== 'admin') redirect('/dashboard');
   return <AdminDashboardClient />;
 }
