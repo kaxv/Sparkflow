@@ -41,15 +41,8 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (loadError) {
     return <PageErrorBanner title="Admin Auth Load Error" message={loadError} />;
   }
-
-  if (!session || !session.profile) {
-    redirect('/login');
-  }
-
-  const role = safeText(session.profile.role, 'user');
-  if (role !== 'admin') {
-    redirect('/dashboard');
-  }
+  if (!session || !session.profile) redirect('/login');
+  if (safeText(session.profile.role, 'user') !== 'admin') redirect('/dashboard');
 
   const adminEmail = safeText(session.profile.email, 'admin@sparkflow.local');
   const adminName = safeText(session.profile.full_name, adminEmail);
