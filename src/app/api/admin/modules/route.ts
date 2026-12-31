@@ -1,7 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { getRequestUser } from '@/lib/auth';
-import { ensureSeedData } from '@/lib/firebase/bootstrap';
-import { fsGetDoc, fsQuery, fsSetDoc } from '@/lib/firebase/firestore-rest';
+import { fsQuery, fsSetDoc } from '@/lib/firebase/firestore-rest';
 import type { ModuleDefinition } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
@@ -9,60 +8,25 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') {
-    return NextResponse.json({ error: 'Forbidden: Admin only' }, { status: 403 });
-  }
+  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-  await ensureSeedData();
-  const data = await fsQuery<ModuleDefinition>('module_definitions', {
-    orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
-  });
-  return NextResponse.json(data);
+  const modules = await fsQuery<ModuleDefinition>('modules', { limit: 500 }).catch(() => [] as ModuleDefinition[]);
+  return NextResponse.json({ modules: Array.isArray(modules) ? modules : [] });
 }
 
-export async function POST(req: NextRequest) {
+export async function PATCH(req: NextRequest) {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') {
-    return NextResponse.json({ error: 'Forbidden: Admin only' }, { status: 403 });
-  }
+  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
-  const body = await req.json();
-  const slug = String(body.slug || '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_]+/g, '_')
-    .replace(/^_|_$/g, '');
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const slug = typeof body.slug === 'string' ? body.slug.trim() : '';
+  if (!slug) return NextResponse.json({ error: 'Module slug required' }, { status: 400 });
 
-  if (!slug || !body.name?.trim()) {
-    return NextResponse.json({ error: 'Module name and valid slug are required.' }, { status: 400 });
-  }
-
-  const existing = await fsGetDoc(`module_definitions/${slug}`);
-  if (existing) {
-    return NextResponse.json({ error: `Module slug "${slug}" already exists.` }, { status: 409 });
-  }
-
-  const now = new Date().toISOString();
-  const created = await fsSetDoc<ModuleDefinition>(`module_definitions/${slug}`, {
+  await fsSetDoc(`modules/${slug}`, {
+    ...body,
     slug,
-    name: body.name.trim(),
-    description: String(body.description || '').trim(),
-    category: body.category || 'utility',
-    icon: body.icon || 'Blocks',
-    color: body.color || '#6366f1',
-    endpoint_template: body.endpoint_template?.trim() || null,
-    http_method: body.http_method || 'POST',
-    headers_template: body.headers_template ?? null,
-    body_template: body.body_template ?? null,
-    config_schema: Array.isArray(body.config_schema) ? body.config_schema : [],
-    output_fields: Array.isArray(body.output_fields) ? body.output_fields : [],
-    is_active: body.is_active ?? true,
-    is_system: false,
-    sort_order: Number(body.sort_order ?? 100),
-    created_by: user.userId,
-    created_at: now,
-    updated_at: now,
+    updated_at: new Date().toISOString(),
   });
-
-  return NextResponse.json(created, { status: 201 });
+  return NextResponse.json({ ok: true });
 }
