@@ -1,5 +1,12 @@
-import { AdminSettingsClient } from '@/components/AdminSettingsClient';
+import { redirect } from 'next/navigation';
+import { getSessionProfile } from '@/lib/auth';
+import { AdminSettingsClient } from '@/components/admin/AdminSettingsClient';
 
-export default function AdminSettingsPage() {
+export const dynamic = 'force-dynamic';
+
+export default async function Page() {
+  const session = await getSessionProfile().catch(() => null);
+  if (!session || !session.profile) redirect('/login');
+  if (session.profile.role !== 'admin') redirect('/dashboard');
   return <AdminSettingsClient />;
 }
