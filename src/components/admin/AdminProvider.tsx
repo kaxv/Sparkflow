@@ -4,9 +4,12 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
   useState,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from 'react';
 import { CheckCircle2, Info, X, XCircle } from 'lucide-react';
 
@@ -22,12 +25,15 @@ export interface AdminContextValue {
   adminEmail: string;
   adminName: string;
   siteName: string;
+  setSiteName: Dispatch<SetStateAction<string>>;
   maintenanceMode: boolean;
+  setMaintenanceMode: Dispatch<SetStateAction<boolean>>;
   globalCronPaused: boolean;
+  setGlobalCronPaused: Dispatch<SetStateAction<boolean>>;
   pushToast: (kind: AdminToastKind, message: string) => void;
   recordAudit: (
     action: string,
-    target: string,
+    target?: string,
     before?: unknown,
     after?: unknown
   ) => void;
@@ -37,8 +43,11 @@ const DEFAULT_ADMIN_CONTEXT: AdminContextValue = {
   adminEmail: 'admin@sparkflow.local',
   adminName: 'Admin',
   siteName: 'Sparkflow',
+  setSiteName: () => {},
   maintenanceMode: false,
+  setMaintenanceMode: () => {},
   globalCronPaused: false,
+  setGlobalCronPaused: () => {},
   pushToast: () => {},
   recordAudit: () => {},
 };
@@ -64,7 +73,22 @@ export function AdminProvider({
   maintenanceMode?: boolean;
   globalCronPaused?: boolean;
 }) {
+  const [liveSiteName, setLiveSiteName] = useState<string>(String(siteName || 'Sparkflow'));
+  const [liveMaintenanceMode, setLiveMaintenanceMode] = useState<boolean>(Boolean(maintenanceMode));
+  const [liveGlobalCronPaused, setLiveGlobalCronPaused] = useState<boolean>(Boolean(globalCronPaused));
   const [toasts, setToasts] = useState<AdminToast[]>([]);
+
+  useEffect(() => {
+    setLiveSiteName(String(siteName || 'Sparkflow'));
+  }, [siteName]);
+
+  useEffect(() => {
+    setLiveMaintenanceMode(Boolean(maintenanceMode));
+  }, [maintenanceMode]);
+
+  useEffect(() => {
+    setLiveGlobalCronPaused(Boolean(globalCronPaused));
+  }, [globalCronPaused]);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -79,7 +103,7 @@ export function AdminProvider({
   }, []);
 
   const recordAudit = useCallback(
-    (action: string, target: string, before: unknown = null, after: unknown = null) => {
+    (action: string, target = '', before: unknown = null, after: unknown = null) => {
       void fetch('/api/admin/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -98,13 +122,24 @@ export function AdminProvider({
     () => ({
       adminEmail: String(adminEmail || 'admin@sparkflow.local'),
       adminName: String(adminName || adminEmail || 'Admin'),
-      siteName: String(siteName || 'Sparkflow'),
-      maintenanceMode: Boolean(maintenanceMode),
-      globalCronPaused: Boolean(globalCronPaused),
+      siteName: liveSiteName,
+      setSiteName: setLiveSiteName,
+      maintenanceMode: liveMaintenanceMode,
+      setMaintenanceMode: setLiveMaintenanceMode,
+      globalCronPaused: liveGlobalCronPaused,
+      setGlobalCronPaused: setLiveGlobalCronPaused,
       pushToast,
       recordAudit,
     }),
-    [adminEmail, adminName, siteName, maintenanceMode, globalCronPaused, pushToast, recordAudit]
+    [
+      adminEmail,
+      adminName,
+      liveSiteName,
+      liveMaintenanceMode,
+      liveGlobalCronPaused,
+      pushToast,
+      recordAudit,
+    ]
   );
 
   return (
