@@ -37,7 +37,7 @@ export default async function AdminHealthPage() {
   const failedRuns = logs.filter((l) => l.status === 'failed').length;
   const warningRuns = logs.filter((l) => l.status === 'warning').length;
   const activeListeningWebhooks = webhooks.filter((w) => w.is_detecting).length;
-  const pausedWithError = workflows.filter((w) => !w.is_active && Boolean(w.paused_reason)).length;
+  const autoPausedWorkflows = workflows.filter((w) => !w.is_active && Boolean(w.paused_reason)).length;
   const activeWorkflows = workflows.filter((w) => w.is_active).length;
 
   const initialData: SystemHealthPayload = {
@@ -47,6 +47,7 @@ export default async function AdminHealthPage() {
     maintenanceMode: Boolean(sys?.maintenance_mode),
     activeIncident: Boolean(sys?.active_incident),
     activeIncidentNote: String(sys?.active_incident_note || ''),
+    autoPausedWorkflows,
     queues: [
       {
         id: 'running_executions',
@@ -65,9 +66,9 @@ export default async function AdminHealthPage() {
       {
         id: 'auto_paused_scenarios',
         label: 'Auto-Paused Scenarios',
-        count: pausedWithError,
+        count: autoPausedWorkflows,
         detail: 'Stopped due to error threshold',
-        status: pausedWithError > 0 ? 'warning' : 'healthy',
+        status: autoPausedWorkflows > 0 ? 'warning' : 'healthy',
       },
       {
         id: 'webhook_listeners',
