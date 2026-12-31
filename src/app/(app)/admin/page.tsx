@@ -2,17 +2,34 @@ import { redirect } from 'next/navigation';
 import { getSessionProfile } from '@/lib/auth';
 import { getSystemSettings } from '@/lib/firebase/bootstrap';
 import { fsQuery } from '@/lib/firebase/firestore-rest';
-import { AdminDashboardClient, type AdminOverviewStats } from '@/components/admin/AdminDashboardClient';
+import {
+  AdminDashboardClient,
+  type AdminOverviewStats,
+} from '@/components/admin/AdminDashboardClient';
 import type { BillingTransaction, ExecutionLog, Profile, Workflow } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-function toPlainJson<T>(value: T, fallback: T): T {
-  try {
-    return JSON.parse(JSON.stringify(value ?? fallback)) as T;
-  } catch {
-    return fallback;
+function sanitizeRsc<T>(value: T, depth = 0): T {
+  if (depth > 8 || value === null || value === undefined) return null as T;
+  if (typeof value === 'string' || typeof value === 'boolean') return value;
+  if (typeof value === 'number') return (Number.isFinite(value) ? value : 0) as T;
+  if (typeof value === 'bigint') return value.toString() as T;
+  if (value instanceof Date) {
+    return (Number.isNaN(value.getTime()) ? '' : value.toISOString()) as T;
   }
+  if (Array.isArray(value)) {
+    return value.map((item) => sanitizeRsc(item, depth + 1)) as T;
+  }
+  if (typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined || typeof v === 'function' || typeof v === 'symbol') continue;
+      out[k] = sanitizeRsc(v, depth + 1);
+    }
+    return out as T;
+  }
+  return String(value) as T;
 }
 
 export default async function AdminDashboardPage() {
@@ -61,9 +78,9 @@ export default async function AdminDashboardPage() {
 
   return (
     <AdminDashboardClient
-      initialStats={toPlainJson(initialStats, initialStats)}
-      initialLogs={toPlainJson(safeLogs.slice(0, 25), [])}
-      initialTransactions={toPlainJson(safeTransactions.slice(0, 25), [])}
+      initialStats={sanitizeRsc(initialStats)}
+      initialLogs={sanitizeRsc(safeLogs.slice(0, 25))}
+      initialTransactions={sanitizeRsc(safeTransactions.slice(0, 25))}
     />
   );
 }
