@@ -1,64 +1,56 @@
-import { ensureSeedData, getSystemSettings } from '@/lib/firebase/bootstrap';
-import { fsCount, fsQuery } from '@/lib/firebase/firestore-rest';
-import { AdminDashboardClient } from '@/components/admin/AdminDashboardClient';
-import { PageErrorBanner } from '@/components/PageErrorBanner';
-import type { Workflow } from '@/lib/types';
+import { redirect } from 'next/navigation';
+import { getSessionProfile } from '@/lib/auth';
+import { getSystemSettings } from '@/lib/firebase/bootstrap';
+import { fsQuery } from '@/lib/firebase/firestore-rest';
+import { AdminDashboardClient, type AdminOverviewStats } from '@/components/admin/AdminDashboardClient';
+import type { BillingTransaction, ExecutionLog, Profile, Workflow } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminOverviewPage() {
-  let users = 0;
-  let workflows = 0;
-  let activeWorkflows = 0;
-  let pausedWorkflows = 0;
-  let autoPausedWorkflows = 0;
-  let modules = 0;
-  let logs = 0;
-  let maxUsers: number | null = null;
-  let loadError: string | null = null;
+export default async function AdminDashboardPage() {
+  const session = await getSessionProfile().catch(() => null);
+  if (!session) redirect('/login');
+  if (session.profile.role !== 'admin') redirect('/dashboard');
 
-  try {
-    await ensureSeedData();
-    const [u, w, m, l, sys, wfRows] = await Promise.all([
-      fsCount('profiles'),
-      fsCount('workflows'),
-      fsCount('module_definitions'),
-      fsCount('execution_logs'),
-      getSystemSettings(),
-      fsQuery<Pick<Workflow, 'id' | 'is_active' | 'paused_reason'>>('workflows', {
-        select: ['is_active', 'paused_reason'],
-        limit: 300,
-      }).catch(() => [] as Pick<Workflow, 'id' | 'is_active' | 'paused_reason'>[]),
-    ]);
-    users = u;
-    workflows = w;
-    modules = m;
-    logs = l;
-    maxUsers = sys.max_registered_users ?? null;
-    activeWorkflows = wfRows.filter((x) => x.is_active).length;
-    pausedWorkflows = wfRows.filter((x) => !x.is_active).length;
-    autoPausedWorkflows = wfRows.filter(
-      (x) => !x.is_active && (x.paused_reason || '').toLowerCase().includes('auto-paused')
-    ).length;
-  } catch (err) {
-    loadError = err instanceof Error ? err.message : String(err);
-  }
+  const [profiles, workflows, logs, transactions, sys] = await Promise.all([
+    fsQuery<Profile>('profiles', { limit: 500 }).catch(() => [] as Profile[]),
+    fsQuery<Workflow>('workflows', { limit: 500 }).catch(() => [] as Workflow[]),
+    fsQuery<ExecutionLog>('execution_logs', {
+      orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+      limit: 200,
+    }).catch(() => [] as ExecutionLog[]),
+    fsQuery<BillingTransaction>('transactions', {
+      orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
+      limit: 200,
+    }).catch(() => [] as BillingTransaction[]),
+    getSystemSettings().catch(() => null),
+  ]);
+
+  const paidRevenueInr = transactions
+    .filter((t) => t.status === 'paid')
+    .reduce((sum, t) => sum + Number(t.amount_inr || 0), 0);
+
+  const initialStats: AdminOverviewStats = {
+    totalUsers: profiles.length,
+    blockedUsers: profiles.filter(
+      (p) => p.is_blocked || p.account_status === 'banned' || p.account_status === 'suspended'
+    ).length,
+    totalWorkflows: workflows.length,
+    activeWorkflows: workflows.filter((w) => w.is_active).length,
+    totalLogs: logs.length,
+    successRuns: logs.filter((l) => l.status === 'success').length,
+    failedRuns: logs.filter((l) => l.status === 'failed').length,
+    paidRevenueInr,
+    globalCronPaused: Boolean(sys?.global_cron_paused),
+    maintenanceMode: Boolean(sys?.maintenance_mode),
+    razorpayEnabled: Boolean(sys?.razorpay_enabled && sys?.razorpay_key_id),
+  };
 
   return (
-    <div className="space-y-4">
-      {loadError && <PageErrorBanner title="Could not load admin metrics" message={loadError} />}
-      <AdminDashboardClient
-        initial={{
-          users,
-          maxUsers,
-          workflows,
-          activeWorkflows,
-          pausedWorkflows,
-          autoPausedWorkflows,
-          modules,
-          logs,
-        }}
-      />
-    </div>
+    <AdminDashboardClient
+      initialStats={initialStats}
+      initialLogs={logs.slice(0, 25)}
+      initialTransactions={transactions.slice(0, 25)}
+    />
   );
 }
