@@ -1,7 +1,22 @@
 import type {
+  AdminAppRequest,
+  AdminAuditEntry,
+  AdminBroadcastBanner,
   AdminCmsConfig,
+  AdminConnectorMeta,
+  AdminCoupon,
+  AdminFeatureFlag,
+  AdminNotificationTemplate,
+  AdminOAuthProvider,
   AdminPermission,
+  AdminPlanTier,
+  AdminQuotaRule,
   AdminSecurityConfig,
+  AdminStaffMember,
+  AdminSupportTicket,
+  AdminTemplateCmsItem,
+  AdminTransaction,
+  AdminWorkspaceRecord,
   InternalAdminRole,
 } from './admin-types';
 
@@ -35,6 +50,13 @@ export const ALL_ADMIN_PERMISSIONS: AdminPermission[] = [
   'audit.view',
 ];
 
+export const ROLE_LABELS: Record<InternalAdminRole, string> = {
+  super_admin: 'Super Admin',
+  support: 'Support Agent',
+  billing: 'Billing Manager',
+  content: 'Content & Apps Manager',
+};
+
 export const ROLE_PERMISSIONS: Record<InternalAdminRole, AdminPermission[]> = {
   super_admin: ALL_ADMIN_PERMISSIONS,
   support: [
@@ -67,7 +89,7 @@ export const ROLE_PERMISSIONS: Record<InternalAdminRole, AdminPermission[]> = {
   ],
 };
 
-// Operational default config objects only (ZERO dummy users/transactions/logs).
+// Operational default config objects only (zero dummy records).
 export const SEED_ADMIN_CMS: AdminCmsConfig = {
   heroTitle: 'Sparkflow',
   heroSubtitle: 'Visual workflow automation platform',
@@ -84,7 +106,13 @@ export const SEED_ADMIN_CMS: AdminCmsConfig = {
 
 export const SEED_ADMIN_SECURITY: AdminSecurityConfig = {
   ssrfBlockPrivateIps: true,
-  ssrfBlockedCidrs: ['10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '127.0.0.0/8', '169.254.0.0/16'],
+  ssrfBlockedCidrs: [
+    '10.0.0.0/8',
+    '172.16.0.0/12',
+    '192.168.0.0/16',
+    '127.0.0.0/8',
+    '169.254.0.0/16',
+  ],
   ipBlocklist: [],
   emailDomainBlocklist: [],
   webhookThrottlePerMin: 120,
@@ -92,19 +120,19 @@ export const SEED_ADMIN_SECURITY: AdminSecurityConfig = {
   maxConsecutiveFailuresGlobal: 10,
 };
 
-// Kept empty intentionally so zero dummy data is ever injected into UI or Firestore.
-export const SEED_WORKSPACES = [];
-export const SEED_QUOTAS = [];
-export const SEED_CONNECTORS = [];
-export const SEED_OAUTH_PROVIDERS = [];
-export const SEED_TEMPLATES = [];
-export const SEED_APP_REQUESTS = [];
-export const SEED_PLANS = [];
-export const SEED_TRANSACTIONS = [];
-export const SEED_COUPONS = [];
-export const SEED_BROADCASTS = [];
-export const SEED_NOTIF_TEMPLATES = [];
-export const SEED_TICKETS = [];
-export const SEED_STAFF = [];
-export const SEED_FEATURE_FLAGS = [];
-export const SEED_AUDIT_ENTRIES = [];
+// Kept empty intentionally so no dummy data is injected into UI or Firestore.
+export const SEED_WORKSPACES: AdminWorkspaceRecord[] = [];
+export const SEED_QUOTAS: AdminQuotaRule[] = [];
+export const SEED_CONNECTORS: AdminConnectorMeta[] = [];
+export const SEED_OAUTH_PROVIDERS: AdminOAuthProvider[] = [];
+export const SEED_TEMPLATES: AdminTemplateCmsItem[] = [];
+export const SEED_APP_REQUESTS: AdminAppRequest[] = [];
+export const SEED_PLANS: AdminPlanTier[] = [];
+export const SEED_TRANSACTIONS: AdminTransaction[] = [];
+export const SEED_COUPONS: AdminCoupon[] = [];
+export const SEED_BROADCASTS: AdminBroadcastBanner[] = [];
+export const SEED_NOTIF_TEMPLATES: AdminNotificationTemplate[] = [];
+export const SEED_TICKETS: AdminSupportTicket[] = [];
+export const SEED_STAFF: AdminStaffMember[] = [];
+export const SEED_FEATURE_FLAGS: AdminFeatureFlag[] = [];
+export const SEED_AUDIT_ENTRIES: AdminAuditEntry[] = [];
