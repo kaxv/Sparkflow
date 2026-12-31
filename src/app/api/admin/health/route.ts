@@ -30,7 +30,7 @@ export interface SystemHealthPayload {
 export async function GET() {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const start = Date.now();
   let firestoreStatus: 'healthy' | 'degraded' = 'healthy';
@@ -52,13 +52,18 @@ export async function GET() {
   ]);
 
   const firestoreLatencyMs = Date.now() - start;
+  const safeLogs = Array.isArray(logs) ? logs : [];
+  const safeWorkflows = Array.isArray(workflows) ? workflows : [];
+  const safeWebhooks = Array.isArray(webhooks) ? webhooks : [];
 
-  const runningRuns = logs.filter((l) => l.status === 'running').length;
-  const failedRuns = logs.filter((l) => l.status === 'failed').length;
-  const warningRuns = logs.filter((l) => l.status === 'warning').length;
-  const activeListeningWebhooks = webhooks.filter((w) => w.is_detecting).length;
-  const autoPausedWorkflows = workflows.filter((w) => !w.is_active && Boolean(w.paused_reason)).length;
-  const activeWorkflows = workflows.filter((w) => w.is_active).length;
+  const runningRuns = safeLogs.filter((l) => l?.status === 'running').length;
+  const failedRuns = safeLogs.filter((l) => l?.status === 'failed').length;
+  const warningRuns = safeLogs.filter((l) => l?.status === 'warning').length;
+  const activeListeningWebhooks = safeWebhooks.filter((w) => Boolean(w?.is_detecting)).length;
+  const autoPausedWorkflows = safeWorkflows.filter(
+    (w) => !w?.is_active && Boolean(w?.paused_reason)
+  ).length;
+  const activeWorkflows = safeWorkflows.filter((w) => Boolean(w?.is_active)).length;
 
   const queues: QueueMetric[] = [
     {
@@ -86,14 +91,16 @@ export async function GET() {
       id: 'webhook_listeners',
       label: 'Active Webhook Listeners',
       count: activeListeningWebhooks,
-      detail: `${webhooks.length} total managed webhook(s)`,
+      detail: `${safeWebhooks.length} total managed webhook(s)`,
       status: 'healthy',
     },
   ];
 
-  const recentErrors = logs.filter((l) => l.status === 'failed' || l.status === 'warning').slice(0, 30);
+  const recentErrors = safeLogs
+    .filter((l) => l?.status === 'failed' || l?.status === 'warning')
+    .slice(0, 30);
 
-  const payload: SystemHealthPayload = {
+  return NextResponse.json({
     firestoreLatencyMs,
     firestoreStatus,
     globalCronPaused: Boolean(sys?.global_cron_paused),
@@ -104,15 +111,13 @@ export async function GET() {
     queues,
     recentErrors,
     checkedAt: new Date().toISOString(),
-  };
-
-  return NextResponse.json(payload);
+  } satisfies SystemHealthPayload);
 }
 
 export async function PATCH(req: NextRequest) {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const body = (await req.json().catch(() => ({}))) as Partial<
     Pick<SystemSettings, 'global_cron_paused' | 'maintenance_mode' | 'active_incident' | 'active_incident_note'>
@@ -123,12 +128,8 @@ export async function PATCH(req: NextRequest) {
 
   await fsSetDoc('system_settings/global', {
     ...existing,
-    ...(typeof body.global_cron_paused === 'boolean'
-      ? { global_cron_paused: body.global_cron_paused }
-      : {}),
-    ...(typeof body.maintenance_mode === 'boolean'
-      ? { maintenance_mode: body.maintenance_mode }
-      : {}),
+    ...(typeof body.global_cron_paused === 'boolean' ? { global_cron_paused: body.global_cron_paused } : {}),
+    ...(typeof body.maintenance_mode === 'boolean' ? { maintenance_mode: body.maintenance_mode } : {}),
     ...(typeof body.active_incident === 'boolean' ? { active_incident: body.active_incident } : {}),
     ...(typeof body.active_incident_note === 'string'
       ? { active_incident_note: body.active_incident_note.trim() }
