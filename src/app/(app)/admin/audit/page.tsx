@@ -1,0 +1,12 @@
+import { redirect } from 'next/navigation';
+import { getSessionProfile } from '@/lib/auth';
+import { AdminAuditClient } from '@/components/admin/AdminAuditClient';
+
+export const dynamic = 'force-dynamic';
+
+export default async function Page() {
+  const session = await getSessionProfile().catch(() => null);
+  if (!session || !session.profile) redirect('/login');
+  if (session.profile.role !== 'admin') redirect('/dashboard');
+  return <AdminAuditClient />;
+}
