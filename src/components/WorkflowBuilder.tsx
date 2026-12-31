@@ -377,7 +377,6 @@ export function WorkflowBuilder({
   const { pushToast, connections, addAuditLog, canEdit } = useWorkspace();
   const moduleMap = useMemo(() => new Map(modules.map((m) => [m.slug, m])), [modules]);
 
-  // Step 1 Creation Gate when creating a brand-new scenario directly at /workflows/new
   const [metaConfirmed, setMetaConfirmed] = useState(Boolean(initialWorkflow?.id && initialWorkflow?.name));
   const [origin, setOrigin] = useState('');
   const [workflowId, setWorkflowId] = useState<string | null>(initialWorkflow?.id ?? null);
@@ -408,7 +407,6 @@ export function WorkflowBuilder({
   const [viewportW, setViewportW] = useState(1200);
   const [saveStatus, setSaveStatus] = useState<'saved' | 'dirty' | 'saving'>('saved');
 
-  // Managed User-Created Webhooks (fetched from Firestore /api/webhooks)
   const [userWebhooks, setUserWebhooks] = useState<ManagedWebhook[]>([]);
   const [webhookSetupModal, setWebhookSetupModal] = useState<{
     mode: 'create' | 'edit';
@@ -419,7 +417,6 @@ export function WorkflowBuilder({
   const [whTypeInput, setWhTypeInput] = useState('custom_json');
   const [whBusy, setWhBusy] = useState(false);
 
-  // Live Webhook Data + Saved (Pinned) Data
   const [listening, setListening] = useState(initialWorkflow?.is_listening_test ?? false);
   const [testPayload, setTestPayload] = useState<Record<string, unknown> | null>(initialWorkflow?.last_test_payload ?? null);
   const [savedPayload, setSavedPayload] = useState<Record<string, unknown> | null>(initialWorkflow?.saved_test_payload ?? null);
@@ -438,10 +435,8 @@ export function WorkflowBuilder({
   const [activePickTarget, setActivePickTarget] = useState<ActivePickTarget | null>(null);
   const [showAdvancedLogic, setShowAdvancedLogic] = useState(false);
 
-  // Wire midpoint `+` popup state (Add a module OR Unlink)
   const [wireMenu, setWireMenu] = useState<{ wireKey: string; x: number; y: number; insertTarget?: PickerTarget; unlinkRef?: UnlinkRef } | null>(null);
 
-  // Drawers & Modals
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [showNotesModal, setShowNotesModal] = useState(false);
   const [showInspector, setShowInspector] = useState(false);
@@ -509,7 +504,6 @@ export function WorkflowBuilder({
     [webhookRefId, userWebhooks]
   );
 
-  // Sync webhook state when selected managed webhook receives new data
   useEffect(() => {
     if (!selectedWebhook) return;
     if (selectedWebhook.last_payload && selectedWebhook.last_received_at !== lastSeenTsRef.current) {
@@ -534,7 +528,6 @@ export function WorkflowBuilder({
     wasListeningRef.current = Boolean(selectedWebhook.is_detecting);
   }, [selectedWebhook, pushToast]);
 
-  // REAL-TIME AUTO-UPDATE (NO PAGE REFRESH): Firestore onSnapshot + 2.5s auto-poll fallback!
   useEffect(() => {
     if (!workflowId) return;
     let active = true;
@@ -594,7 +587,6 @@ export function WorkflowBuilder({
     return () => { active = false; unsub?.(); };
   }, [workflowId]);
 
-  // Background polling every 2.5s whenever detecting or viewing a linked webhook (guarantees zero-refresh live updates even if Firestore client rules block!)
   useEffect(() => {
     if (!webhookRefId && !listening) return;
     const interval = setInterval(() => {
@@ -664,7 +656,6 @@ export function WorkflowBuilder({
     setSaveStatus('dirty');
   }
 
-  // Close popups on outside click / Escape
   useEffect(() => {
     const onDocDown = (e: MouseEvent) => {
       const el = e.target as HTMLElement | null;
@@ -701,7 +692,6 @@ export function WorkflowBuilder({
         ? `/api/webhook/${effectiveWebhookToken}`
         : '';
 
-  // Active payload prefers SAVED (pinned) data for downstream flow!
   const activeFlowPayload = useMemo(() => {
     if (selectedCaptureId !== 'active' && selectedCaptureId !== 'saved') {
       const m = recentCaptures.find((r) => r.id === selectedCaptureId);
@@ -724,7 +714,6 @@ export function WorkflowBuilder({
     [steps, unlinkedSteps, activeStepId]
   );
 
-  // Build Canvas Graph: Nodes, Elastic Wires, Midpoint `+` Buttons, Sockets & Minimap bounds
   const { canvasW, canvasH, wires, renderedNodes, renderedSockets } = useMemo(() => {
     let maxX = 1150;
     let maxY = 660;
@@ -774,7 +763,6 @@ export function WorkflowBuilder({
           });
         }
 
-        // Router external elastic wires -> 2 separate "+ Add Module" sockets (outside Router!)
         if (s.branches && s.branches.length > 0) {
           const startY = Math.max(50, p.y - Math.round(((s.branches.length - 1) * V_GAP) / 2));
           s.branches.forEach((br, bIdx) => {
@@ -838,7 +826,6 @@ export function WorkflowBuilder({
 
     collectList(steps, false);
 
-    // Floating Unlinked Nodes
     unlinkedSteps.forEach((us, uIdx) => {
       const p = us.position ?? { x: 160 + uIdx * 180, y: 460 };
       touchBounds(p.x, p.y, NODE_SIZE, NODE_SIZE);
@@ -902,7 +889,6 @@ export function WorkflowBuilder({
     return groups;
   }
 
-  // Drag handlers (elastic wires bend smoothly live!)
   function startNodeDrag(e: React.PointerEvent, step: WorkflowStep, isUnlinked = false) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
@@ -918,7 +904,6 @@ export function WorkflowBuilder({
   function startSocketDrag(e: React.PointerEvent, routerId: string, branchId: string, pos: StepPosition) {
     if (e.button !== 0 && e.pointerType === 'mouse') return;
     e.stopPropagation();
-    try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* ignore */ }
     dragRef.current = {
       kind: 'socket', routerId, branchId,
       startClientX: e.clientX, startClientY: e.clientY, origX: pos.x, origY: pos.y, moved: false,
@@ -931,7 +916,10 @@ export function WorkflowBuilder({
     if (!d) return;
     const dx = (e.clientX - d.startClientX) / zoom;
     const dy = (e.clientY - d.startClientY) / zoom;
-    if (!d.moved && Math.hypot(dx, dy) > 5) d.moved = true;
+    if (!d.moved && Math.hypot(dx, dy) > 5) {
+      d.moved = true;
+      try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    }
     if (!d.moved) return;
     const nx = snap(d.origX + dx, snapToGrid);
     const ny = snap(d.origY + dy, snapToGrid);
@@ -962,13 +950,11 @@ export function WorkflowBuilder({
       setActivePickTarget(null);
       setActiveStepId((prev) => (prev === d.stepId ? null : d.stepId!));
       setTimeout(() => popupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }), 60);
-    } else if (d.kind === 'socket' && d.routerId && d.branchId) {
-      setActiveStepId(null);
-      setPickerTarget({ kind: 'branch', routerId: d.routerId, branchId: d.branchId, insertIndex: 0, pos: { x: d.origX, y: d.origY } });
+    } else if (d.kind === 'socket') {
+      return;
     }
   }
 
-  // Unlink two connected modules cleanly -> moves downstream node(s) into unlinkedSteps floating freely!
   function handleUnlinkWire(ref: UnlinkRef) {
     setWireMenu(null);
     let detached: WorkflowStep[] = [];
@@ -1012,7 +998,6 @@ export function WorkflowBuilder({
     pushToast('success', 'Module Re-linked', `${placed.label} attached to end of scenario.`);
   }
 
-  // Webhook Name-First Selection / Creation Flow
   function handleSelectModule(mod: ModuleDefinition) {
     if (!pickerTarget) return;
     if (mod.slug === 'webhook_trigger') {
@@ -1427,7 +1412,6 @@ export function WorkflowBuilder({
     if (el) requestAnimationFrame(() => { try { el.focus(); el.setSelectionRange(nextCaret, nextCaret); } catch { /* ignore */ } });
   }
 
-  // Step 1 Gate: New scenarios MUST enter Automation Name AND Purpose before adding modules!
   if (!metaConfirmed) {
     return (
       <div className="mx-auto flex min-h-[75vh] max-w-xl items-center justify-center px-4">
@@ -1616,7 +1600,6 @@ export function WorkflowBuilder({
                 : 'border-2 border-indigo-500/50'
           }`}
         >
-          {/* Popup Header */}
           <div className="flex items-center justify-between gap-2 border-b border-slate-100 px-3.5 py-2.5 dark:border-slate-800">
             <div className="flex min-w-0 flex-1 items-center gap-2.5">
               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl text-white shadow" style={{ backgroundColor: def?.color || '#6366f1' }}>
@@ -1667,10 +1650,8 @@ export function WorkflowBuilder({
           )}
 
           <div className="flex-1 space-y-3 overflow-y-auto p-3.5">
-            {/* WEBHOOK SPECIAL SECTION: Top Name + Custom Dropdown (only user-created) + Edit + Add + URL + Detect New Data + Save Data */}
             {isWebhook && (
               <div className="space-y-3 rounded-2xl border border-indigo-400/50 bg-indigo-50/40 p-3 dark:bg-indigo-950/20">
-                {/* Top Webhook Name + Dropdown + Edit + Add */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-300">Selected Webhook</span>
@@ -1713,7 +1694,6 @@ export function WorkflowBuilder({
                   </div>
                 </div>
 
-                {/* Webhook URL */}
                 <div className="space-y-1">
                   <label className="text-[10px] font-semibold text-slate-500">Webhook URL</label>
                   {webhookUrl ? (
@@ -1729,7 +1709,6 @@ export function WorkflowBuilder({
                   )}
                 </div>
 
-                {/* Detect New Data (replaces Wait for New Data!) + Save Data + Run */}
                 <div className="flex flex-wrap gap-1.5">
                   <button
                     type="button" disabled={saving}
@@ -1758,7 +1737,6 @@ export function WorkflowBuilder({
                   )}
                 </div>
 
-                {/* Live Auto-Updated Detected Data Viewer */}
                 {activeFlowPayload ? (
                   <div className="space-y-1.5 rounded-xl border border-emerald-500/30 bg-white/90 p-2.5 dark:bg-slate-950/90">
                     <div className="flex flex-wrap items-center justify-between gap-1">
@@ -1801,7 +1779,6 @@ export function WorkflowBuilder({
               </div>
             )}
 
-            {/* Connection Picker (for non-webhook/non-router modules) */}
             {!isWebhook && !isRouter && connections.length > 0 && (
               <div className="space-y-1">
                 <label className="text-[10px] font-semibold uppercase tracking-wide text-slate-400">Connection</label>
@@ -1809,10 +1786,8 @@ export function WorkflowBuilder({
               </div>
             )}
 
-            {/* Dynamic Module Fields */}
             {(def?.config_schema ?? []).filter((f) => fieldVisible(f, step.config ?? {}) && !(isWebhook && f.key === 'webhook_name')).map((f) => renderField(step, f, varGroups))}
 
-            {/* Router External Wires Rules (No nested boxes inside!) */}
             {isRouter && (
               <div className="space-y-2.5 rounded-2xl border border-amber-400/40 bg-amber-50/40 p-3 dark:bg-amber-950/10">
                 <div className="flex items-center justify-between">
@@ -1857,7 +1832,6 @@ export function WorkflowBuilder({
               </div>
             )}
 
-            {/* Error Handler & Notes */}
             <div className="rounded-xl border border-slate-200 bg-slate-50/60 dark:border-slate-800 dark:bg-slate-950/50">
               <button type="button" onClick={() => setShowAdvancedLogic((v) => !v)} className="flex w-full items-center justify-between px-3 py-2 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
                 <span className="inline-flex items-center gap-1.5"><StickyNote className="h-3.5 w-3.5 text-indigo-500" /> Error Handler, Retry &amp; Note</span>
@@ -1885,7 +1859,6 @@ export function WorkflowBuilder({
 
   return (
     <div className="flex h-[calc(100vh-80px)] flex-col gap-2">
-      {/* Compact Canvas Top Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3 py-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex min-w-0 flex-1 items-center gap-2.5">
           <button type="button" onClick={() => router.push('/scenarios')} className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-xl border border-slate-200 text-slate-500 hover:bg-slate-100 dark:border-slate-700 dark:hover:bg-slate-800" title="Back to Scenarios">
@@ -1954,7 +1927,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Main Infinite Dotted Canvas */}
       <div
         ref={canvasViewportRef}
         onPointerMove={handleCanvasPointerMove}
@@ -1977,24 +1949,22 @@ export function WorkflowBuilder({
         ) : (
           <div style={{ width: canvasW * zoom, height: canvasH * zoom }} className="relative">
             <div style={{ width: canvasW, height: canvasH, transform: `scale(${zoom})`, transformOrigin: '0 0' }} className="absolute left-0 top-0 bg-[radial-gradient(#cbd5e1_1px,transparent_1px)] [background-size:20px_20px] dark:bg-[radial-gradient(#334155_1px,transparent_1px)]">
-              {/* Curved Elastic SVG Wires */}
               <svg width={canvasW} height={canvasH} className="pointer-events-none absolute inset-0 overflow-visible">
                 <defs>
                   <marker id="sf6-arr-idle" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#94a3b8" /></marker>
-                  <marker id="sf6-arr-branch" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f59e0b" /></marker>
+                  <marker id="sf6-arr-branch" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#818cf8" /></marker>
                   <marker id="sf6-arr-ok" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981" /></marker>
                   <marker id="sf6-arr-err" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#f43f5e" /></marker>
                   <marker id="sf6-arr-run" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M 0 1 L 10 5 L 0 9 z" fill="#6366f1" /></marker>
                 </defs>
                 {wires.map((w) => {
                   const bez = computeElasticBezier(w.x1, w.y1, w.x2, w.y2);
-                  const stroke = w.status === 'success' ? '#10b981' : w.status === 'failed' ? '#f43f5e' : w.status === 'running' ? '#6366f1' : w.kind === 'branch' ? '#f59e0b' : w.kind === 'child' ? '#eab308' : '#94a3b8';
+                  const stroke = w.status === 'success' ? '#10b981' : w.status === 'failed' ? '#f43f5e' : w.status === 'running' ? '#6366f1' : w.kind === 'branch' ? '#818cf8' : w.kind === 'child' ? '#eab308' : '#94a3b8';
                   const marker = w.status === 'success' ? 'url(#sf6-arr-ok)' : w.status === 'failed' ? 'url(#sf6-arr-err)' : w.status === 'running' ? 'url(#sf6-arr-run)' : w.kind === 'branch' ? 'url(#sf6-arr-branch)' : 'url(#sf6-arr-idle)';
                   return <path key={w.key} d={bez.d} fill="none" stroke={stroke} strokeWidth={w.status === 'idle' ? 3 : 4} strokeDasharray={w.status === 'running' ? '8 6' : undefined} markerEnd={marker} strokeLinecap="round" />;
                 })}
               </svg>
 
-              {/* Wire Midpoint `+` Buttons (Opens English Popup: "Add a module" OR "Unlink") */}
               {wires.map((w) => {
                 if (!w.label && !w.insertTarget && !w.unlinkRef) return null;
                 const bez = computeElasticBezier(w.x1, w.y1, w.x2, w.y2);
@@ -2002,7 +1972,7 @@ export function WorkflowBuilder({
                 return (
                   <div key={`mid_${w.key}`} data-wire-menu="true" style={{ left: bez.midX, top: bez.midY, transform: 'translate(-50%, -50%)' }} className="absolute z-20 flex items-center gap-1">
                     {w.label && (
-                      <button type="button" onClick={w.onLabelClick} className="rounded-full border border-amber-400 bg-white px-2.5 py-0.5 text-[10px] font-bold text-amber-700 shadow-sm hover:bg-amber-50 dark:bg-slate-900 dark:text-amber-300">
+                      <button type="button" onClick={w.onLabelClick} className="rounded-full border border-indigo-300 bg-white px-2.5 py-0.5 text-[10px] font-bold text-indigo-700 shadow-sm hover:bg-indigo-50 dark:border-indigo-700 dark:bg-slate-900 dark:text-indigo-300">
                         {w.label}
                       </button>
                     )}
@@ -2047,7 +2017,6 @@ export function WorkflowBuilder({
                 );
               })}
 
-              {/* Draggable App Nodes (Circular/Squircle Hybrid Make.com Style) */}
               {renderedNodes.map(({ key, step, index, size, isUnlinked }) => {
                 const def = moduleMap.get(step.module_slug);
                 const Icon = getModuleIcon(def?.icon);
@@ -2083,7 +2052,7 @@ export function WorkflowBuilder({
                       {runStatus === 'success' && <span className="pointer-events-none absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-emerald-500 text-white ring-2 ring-white"><CheckCircle2 className="h-3.5 w-3.5" /></span>}
                       {runStatus === 'failed' && <span className="pointer-events-none absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-rose-500 text-white ring-2 ring-white"><XCircle className="h-3.5 w-3.5" /></span>}
                       {runStatus === 'running' && <span className="pointer-events-none absolute -right-1 -top-1 flex h-6 w-6 items-center justify-center rounded-full bg-indigo-600 text-white ring-2 ring-white"><Loader2 className="h-3.5 w-3.5 animate-spin" /></span>}
-                      {step.branches && step.branches.length > 0 && <span className="pointer-events-none absolute -bottom-2 rounded-full border border-amber-400 bg-amber-500 px-2 py-0.5 text-[9px] font-bold text-white">{step.branches.length} branches</span>}
+                      {step.branches && step.branches.length > 0 && <span className="pointer-events-none absolute -bottom-2 rounded-full border border-indigo-400 bg-indigo-600 px-2 py-0.5 text-[9px] font-bold text-white">{step.branches.length} branches</span>}
                     </button>
                     <p className="pointer-events-none mt-2 w-[132px] line-clamp-2 text-center text-[11px] font-bold leading-tight">{title}</p>
                     <p className="pointer-events-none w-[120px] truncate text-center text-[9px] text-slate-400">{isUnlinked ? 'Unlinked module' : def?.app_name || def?.category}</p>
@@ -2091,24 +2060,38 @@ export function WorkflowBuilder({
                 );
               })}
 
-              {/* External "+ Add Module" Sockets (including 2 separate sockets emerging from Router!) */}
               {renderedSockets.map((sock) => {
                 const isBranch = sock.accent === 'branch';
-                const cls = isBranch ? 'border-amber-400 bg-amber-50 text-amber-600 hover:bg-amber-500 hover:text-white dark:bg-amber-950/30 dark:text-amber-300' : sock.accent === 'loop' ? 'border-yellow-500 bg-yellow-50 text-yellow-700 hover:bg-yellow-500 hover:text-white' : 'border-indigo-400 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white dark:bg-indigo-950/30 dark:text-indigo-300';
+                const cls =
+                  sock.accent === 'loop'
+                    ? 'border-yellow-500 bg-yellow-50 text-yellow-700 hover:bg-yellow-500 hover:text-white'
+                    : 'border-indigo-400 bg-indigo-50 text-indigo-600 hover:bg-indigo-600 hover:text-white dark:bg-indigo-950/30 dark:text-indigo-300';
                 return (
                   <div key={sock.key} style={{ left: sock.pos.x, top: sock.pos.y, width: SOCK_SIZE }} className="absolute z-10 flex flex-col items-center">
                     <button
-                      type="button" style={{ width: SOCK_SIZE, height: SOCK_SIZE, touchAction: 'none' }}
-                      onPointerDown={(e) => { if (isBranch && sock.routerId && sock.branchId && sock.insertIndex === 0) startSocketDrag(e, sock.routerId, sock.branchId, sock.pos); else e.stopPropagation(); }}
+                      type="button"
+                      style={{ width: SOCK_SIZE, height: SOCK_SIZE, touchAction: 'manipulation' }}
+                      onPointerDown={(e) => {
+                        if (isBranch && sock.routerId && sock.branchId && sock.insertIndex === 0) {
+                          startSocketDrag(e, sock.routerId, sock.branchId, sock.pos);
+                        } else {
+                          e.stopPropagation();
+                        }
+                      }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (dragRef.current?.moved) return;
+                        dragRef.current = null;
                         setActiveStepId(null);
-                        if (isBranch && sock.routerId && sock.branchId) setPickerTarget({ kind: 'branch', routerId: sock.routerId, branchId: sock.branchId, insertIndex: sock.insertIndex, pos: sock.pos });
-                        else if (sock.parentStepId) setPickerTarget({ kind: 'children', stepId: sock.parentStepId, insertIndex: sock.insertIndex, pos: sock.pos });
-                        else setPickerTarget({ kind: 'root', insertIndex: sock.insertIndex, pos: sock.pos });
+                        setActivePickTarget(null);
+                        if (isBranch && sock.routerId && sock.branchId) {
+                          setPickerTarget({ kind: 'branch', routerId: sock.routerId, branchId: sock.branchId, insertIndex: sock.insertIndex, pos: sock.pos });
+                        } else if (sock.parentStepId) {
+                          setPickerTarget({ kind: 'children', stepId: sock.parentStepId, insertIndex: sock.insertIndex, pos: sock.pos });
+                        } else {
+                          setPickerTarget({ kind: 'root', insertIndex: sock.insertIndex, pos: sock.pos });
+                        }
                       }}
-                      className={`flex flex-col items-center justify-center rounded-full border-2 border-dashed shadow-sm transition ${cls} ${isBranch && sock.insertIndex === 0 ? 'cursor-grab active:cursor-grabbing' : ''}`}
+                      className={`flex flex-col items-center justify-center rounded-full border-2 border-dashed shadow-sm transition ${cls}`}
                     >
                       <Plus className="h-6 w-6" />
                     </button>
@@ -2118,12 +2101,10 @@ export function WorkflowBuilder({
               })}
             </div>
 
-            {/* Adjacent Module Settings + Side-by-Side Pick Data */}
             {activeEntry && <div className="pointer-events-none absolute inset-0">{renderAdjacentPopupOverlay(activeEntry)}</div>}
           </div>
         )}
 
-        {/* Live Minimap */}
         {renderedNodes.length > 0 && (
           <div className="pointer-events-none fixed bottom-20 right-5 z-20 hidden overflow-hidden rounded-xl border border-slate-200/90 bg-white/85 p-1.5 shadow-lg backdrop-blur md:block dark:border-slate-700 dark:bg-slate-900/85">
             <svg width={132} height={74} viewBox={`0 0 ${canvasW} ${canvasH}`}>
@@ -2136,7 +2117,6 @@ export function WorkflowBuilder({
         )}
       </div>
 
-      {/* Bottom Action Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white px-3.5 py-2 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-wrap items-center gap-2">
           <button
@@ -2168,7 +2148,6 @@ export function WorkflowBuilder({
         </div>
       </div>
 
-      {/* Webhook Name-First Modal (Before Opening Webhook Section) */}
       {webhookSetupModal && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
           <form onSubmit={(e) => void submitWebhookSetup(e)} className="w-full max-w-md space-y-4 rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
@@ -2231,7 +2210,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Scenario Settings Modal */}
       {showSettingsModal && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-md space-y-4 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
@@ -2253,7 +2231,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Notes Modal */}
       {showNotesModal && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-md space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
@@ -2264,7 +2241,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Blueprint Import/Export Modal */}
       {showBlueprintModal && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4 backdrop-blur-[2px]">
           <div className="w-full max-w-lg space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
@@ -2276,7 +2252,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Execution Inspector Slide-Over Drawer */}
       {showInspector && (
         <div className="fixed inset-0 z-[100] flex justify-end bg-black/40" onMouseDown={(e) => { if (e.target === e.currentTarget) setShowInspector(false); }}>
           <div className="flex h-full w-full max-w-lg flex-col border-l border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
@@ -2300,7 +2275,6 @@ export function WorkflowBuilder({
         </div>
       )}
 
-      {/* Module Picker Modal */}
       {pickerTarget && (
         <ModulePickerModal
           modules={modules}
@@ -2312,7 +2286,6 @@ export function WorkflowBuilder({
         />
       )}
 
-      {/* Delete Scenario Confirmation */}
       {showDeleteModal && (
         <div className="fixed inset-0 z-[105] flex items-center justify-center bg-black/60 p-4">
           <div className="w-full max-w-sm space-y-3 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
