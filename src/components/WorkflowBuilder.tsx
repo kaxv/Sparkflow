@@ -963,6 +963,7 @@ export function WorkflowBuilder({
       setActiveStepId((prev) => (prev === d.stepId ? null : d.stepId!));
       setTimeout(() => popupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }), 60);
     } else if (d.kind === 'socket' && d.routerId && d.branchId) {
+      setActiveStepId(null);
       setPickerTarget({ kind: 'branch', routerId: d.routerId, branchId: d.branchId, insertIndex: 0, pos: { x: d.origX, y: d.origY } });
     }
   }
@@ -1048,8 +1049,16 @@ export function WorkflowBuilder({
     setPickerTarget(null);
     setActivePickTarget(null);
     setFocusBranchId(null);
-    setActiveStepId(newStep.id);
-    setTimeout(() => popupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }), 80);
+    const isRouterMod =
+      mod.slug === 'flow_router' ||
+      mod.slug === 'flow_switch' ||
+      mod.slug.toLowerCase().includes('router');
+    if (isRouterMod) {
+      setActiveStepId(null);
+    } else {
+      setActiveStepId(newStep.id);
+      setTimeout(() => popupRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' }), 80);
+    }
   }
 
   async function submitWebhookSetup(e: React.FormEvent) {
@@ -2093,7 +2102,8 @@ export function WorkflowBuilder({
                       onPointerDown={(e) => { if (isBranch && sock.routerId && sock.branchId && sock.insertIndex === 0) startSocketDrag(e, sock.routerId, sock.branchId, sock.pos); else e.stopPropagation(); }}
                       onClick={(e) => {
                         e.stopPropagation();
-                        if (isBranch && sock.routerId && sock.branchId && sock.insertIndex === 0) return;
+                        if (dragRef.current?.moved) return;
+                        setActiveStepId(null);
                         if (isBranch && sock.routerId && sock.branchId) setPickerTarget({ kind: 'branch', routerId: sock.routerId, branchId: sock.branchId, insertIndex: sock.insertIndex, pos: sock.pos });
                         else if (sock.parentStepId) setPickerTarget({ kind: 'children', stepId: sock.parentStepId, insertIndex: sock.insertIndex, pos: sock.pos });
                         else setPickerTarget({ kind: 'root', insertIndex: sock.insertIndex, pos: sock.pos });
