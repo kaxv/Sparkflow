@@ -21,6 +21,7 @@ export interface SystemHealthPayload {
   maintenanceMode: boolean;
   activeIncident: boolean;
   activeIncidentNote: string;
+  autoPausedWorkflows: number;
   queues: QueueMetric[];
   recentErrors: ExecutionLog[];
   checkedAt: string;
@@ -56,7 +57,7 @@ export async function GET() {
   const failedRuns = logs.filter((l) => l.status === 'failed').length;
   const warningRuns = logs.filter((l) => l.status === 'warning').length;
   const activeListeningWebhooks = webhooks.filter((w) => w.is_detecting).length;
-  const pausedWithError = workflows.filter((w) => !w.is_active && Boolean(w.paused_reason)).length;
+  const autoPausedWorkflows = workflows.filter((w) => !w.is_active && Boolean(w.paused_reason)).length;
   const activeWorkflows = workflows.filter((w) => w.is_active).length;
 
   const queues: QueueMetric[] = [
@@ -77,9 +78,9 @@ export async function GET() {
     {
       id: 'auto_paused_scenarios',
       label: 'Auto-Paused Scenarios',
-      count: pausedWithError,
+      count: autoPausedWorkflows,
       detail: 'Stopped due to error threshold',
-      status: pausedWithError > 0 ? 'warning' : 'healthy',
+      status: autoPausedWorkflows > 0 ? 'warning' : 'healthy',
     },
     {
       id: 'webhook_listeners',
@@ -99,6 +100,7 @@ export async function GET() {
     maintenanceMode: Boolean(sys?.maintenance_mode),
     activeIncident: Boolean(sys?.active_incident),
     activeIncidentNote: String(sys?.active_incident_note || ''),
+    autoPausedWorkflows,
     queues,
     recentErrors,
     checkedAt: new Date().toISOString(),
