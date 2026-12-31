@@ -1,38 +1,46 @@
 import { NextResponse, type NextRequest } from 'next/server';
-import { getRequestUser } from '@/lib/auth';
-import { fsQuery, fsSetDoc } from '@/lib/firebase/firestore-rest';
+import {
+  asRecord,
+  listRealDocs,
+  requireAdminApi,
+  sortByDateDesc,
+  writeAuditEntry,
+} from '@/lib/admin-firestore';
+import { maskSensitiveData } from '@/lib/admin-mask';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const logs = await fsQuery<Record<string, unknown>>('audit_logs', {
-    orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
-    limit: 200,
-  }).catch(() => []);
-  return NextResponse.json({ logs: Array.isArray(logs) ? logs : [] });
+  const { docs, collectionStatus } = await listRealDocs('audit_logs', {
+    orderByField: 'created_at',
+    limit: 300,
+    autoInit: true,
+  });
+  const logs = sortByDateDesc(docs).map((l) => maskSensitiveData(l));
+  return NextResponse.json({ logs, items: logs, collectionStatus });
 }
 
 export async function POST(req: NextRequest) {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-  const id = `aud_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-  const entry = {
-    id,
-    actor_id: user.userId,
-    actor_email: user.profile?.email || '',
-    action: String(body.action || 'admin.action'),
-    target: String(body.target || ''),
-    before: body.before ?? null,
-    after: body.after ?? null,
-    created_at: new Date().toISOString(),
-  };
-  await fsSetDoc(`audit_logs/${id}`, entry);
-  return NextResponse.json({ ok: true, entry });
+  const body = asRecord(await req.json().catch(() => ({})));
+  const actor = asRecord(auth.user.profile);
+  const action = String(body.action_type || body.action || 'admin.action');
+  const target = String(body.target_resource || body.target || '');
+  const role = String(body.admin_role || 'super_admin');
+
+  await writeAuditEntry(
+    String(actor.email || ''),
+    auth.user.userId,
+    action,
+    target,
+    body.before ? maskSensitiveData(body.before) : null,
+    body.after ? maskSensitiveData(body.after) : null,
+    role
+  );
+  return NextResponse.json({ ok: true });
 }
