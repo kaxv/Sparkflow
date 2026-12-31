@@ -63,9 +63,7 @@ export function AdminUsersClient() {
                 <tr key={u.id}>
                   <td className="px-4 py-2.5"><p className="font-semibold">{u.full_name || '—'}</p><p className="text-[10px] text-slate-400">{u.email}</p></td>
                   <td className="px-4 py-2.5"><span className="inline-flex items-center gap-1 font-mono text-[11px]"><Shield className="h-3 w-3 text-amber-500" /> {u.role || 'user'}</span></td>
-                  <td className="px-4 py-2.5 font-mono text-[11px]">
-                  {String((u as unknown as Record<string, unknown>).plan || (u as unknown as Record<string, unknown>).plan_slug || 'free')}
-                  </td>
+                  <td className="px-4 py-2.5 font-mono text-[11px]">{String((u as unknown as Record<string, unknown>).plan || (u as unknown as Record<string, unknown>).plan_slug || 'free')}</td>
                   <td className="px-4 py-2.5">{u.is_blocked ? <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-500">Blocked</span> : <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-bold text-emerald-600">Active</span>}</td>
                   <td className="px-4 py-2.5">
                     <button type="button" disabled={busyId === u.id} onClick={() => void patchUser(u.id, { is_blocked: !u.is_blocked, account_status: !u.is_blocked ? 'suspended' : 'active' })}
