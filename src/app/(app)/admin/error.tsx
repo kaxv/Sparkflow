@@ -9,7 +9,7 @@ export default function AdminError({
 }) {
   return (
     <div className="mx-auto my-10 max-w-lg rounded-2xl border border-rose-500/30 bg-white p-6 text-center dark:bg-slate-900">
-      <h2 className="text-base font-bold text-rose-500">Admin Panel Error</h2>
+      <h2 className="text-base font-bold text-rose-500">Admin Route Error</h2>
       <p className="mt-2 font-mono text-xs text-slate-500">
         {error?.message || 'Failed to render admin page.'}
       </p>
