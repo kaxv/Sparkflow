@@ -4,7 +4,6 @@ import { getSessionProfile } from '@/lib/auth';
 import { getSystemSettings } from '@/lib/firebase/bootstrap';
 import { AdminShell } from '@/components/admin/AdminShell';
 import { PageErrorBanner } from '@/components/PageErrorBanner';
-import type { Profile } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,7 +16,7 @@ function safeText(value: unknown, fallback: string): string {
 }
 
 export default async function AdminLayout({ children }: { children: ReactNode }) {
-  let session: { userId: string; profile: Profile } | null = null;
+  let session: { userId: string; profile: unknown } | null = null;
   let loadError: string | null = null;
   let siteName = 'Sparkflow';
   let maintenanceMode = false;
@@ -30,9 +29,10 @@ export default async function AdminLayout({ children }: { children: ReactNode })
     ]);
     session = sess;
     if (sys && typeof sys === 'object') {
-      siteName = safeText(sys.site_name, 'Sparkflow');
-      maintenanceMode = Boolean(sys.maintenance_mode);
-      globalCronPaused = Boolean(sys.global_cron_paused);
+      const s = sys as unknown as Record<string, unknown>;
+      siteName = safeText(s.site_name, 'Sparkflow');
+      maintenanceMode = Boolean(s.maintenance_mode);
+      globalCronPaused = Boolean(s.global_cron_paused);
     }
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);
@@ -41,11 +41,17 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   if (loadError) {
     return <PageErrorBanner title="Admin Auth Load Error" message={loadError} />;
   }
-  if (!session || !session.profile) redirect('/login');
-  if (safeText(session.profile.role, 'user') !== 'admin') redirect('/dashboard');
+  if (!session || !session.profile || typeof session.profile !== 'object') {
+    redirect('/login');
+  }
 
-  const adminEmail = safeText(session.profile.email, 'admin@sparkflow.local');
-  const adminName = safeText(session.profile.full_name, adminEmail);
+  const prof = session.profile as Record<string, unknown>;
+  if (safeText(prof.role, 'user') !== 'admin') {
+    redirect('/dashboard');
+  }
+
+  const adminEmail = safeText(prof.email, 'admin@sparkflow.local');
+  const adminName = safeText(prof.full_name, adminEmail);
 
   return (
     <AdminShell
