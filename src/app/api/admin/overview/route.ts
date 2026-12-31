@@ -1,61 +1,94 @@
 import { NextResponse } from 'next/server';
-import { getRequestUser } from '@/lib/auth';
-import { getSystemSettings } from '@/lib/firebase/bootstrap';
-import { fsQuery } from '@/lib/firebase/firestore-rest';
-import type { BillingTransaction, ExecutionLog, Profile, Workflow } from '@/lib/types';
+import {
+  DEFAULT_SYSTEM_SETTINGS,
+  asRecord,
+  isRealDoc,
+  readConfigDoc,
+  requireAdminApi,
+  safeQueryCollection,
+  sortByDateDesc,
+} from '@/lib/admin-firestore';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET() {
-  const user = await getRequestUser();
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  const auth = await requireAdminApi();
+  if (!auth.ok) return auth.response;
 
-  const [profiles, workflows, logs, transactions, sys] = await Promise.all([
-    fsQuery<Profile>('profiles', { limit: 500 }).catch(() => [] as Profile[]),
-    fsQuery<Workflow>('workflows', { limit: 500 }).catch(() => [] as Workflow[]),
-    fsQuery<ExecutionLog>('execution_logs', {
-      orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
-      limit: 200,
-    }).catch(() => [] as ExecutionLog[]),
-    fsQuery<BillingTransaction>('transactions', {
-      orderBy: [{ field: 'created_at', direction: 'DESCENDING' }],
-      limit: 200,
-    }).catch(() => [] as BillingTransaction[]),
-    getSystemSettings().catch(() => null),
+  const [
+    profilesRaw,
+    workflowsRaw,
+    logsRaw,
+    txRaw,
+    modulesRaw,
+    ticketsRaw,
+    requestsRaw,
+    broadcastsRaw,
+    flagsRaw,
+    sys,
+  ] = await Promise.all([
+    safeQueryCollection('profiles', { limit: 500 }),
+    safeQueryCollection('workflows', { limit: 500 }),
+    safeQueryCollection('execution_logs', { orderByField: 'created_at', limit: 200 }),
+    safeQueryCollection('transactions', { orderByField: 'created_at', limit: 200 }),
+    safeQueryCollection('modules', { limit: 500 }),
+    safeQueryCollection('admin_tickets', { limit: 200 }),
+    safeQueryCollection('admin_app_requests', { limit: 200 }),
+    safeQueryCollection('admin_broadcasts', { limit: 100 }),
+    safeQueryCollection('admin_feature_flags', { limit: 100 }),
+    readConfigDoc('system_settings', 'global', DEFAULT_SYSTEM_SETTINGS),
   ]);
 
-  const safeProfiles = Array.isArray(profiles) ? profiles : [];
-  const safeWorkflows = Array.isArray(workflows) ? workflows : [];
-  const safeLogs = Array.isArray(logs) ? logs : [];
-  const safeTransactions = Array.isArray(transactions) ? transactions : [];
+  const profiles = profilesRaw.filter(isRealDoc);
+  const workflows = workflowsRaw.filter(isRealDoc);
+  const logs = sortByDateDesc(logsRaw.filter(isRealDoc));
+  const transactions = sortByDateDesc(txRaw.filter(isRealDoc));
+  const modules = modulesRaw.filter(isRealDoc);
+  const tickets = ticketsRaw.filter(isRealDoc);
+  const appRequests = requestsRaw.filter(isRealDoc);
+  const broadcasts = broadcastsRaw.filter(isRealDoc);
+  const flags = flagsRaw.filter(isRealDoc);
 
-  const paidRevenueInr = safeTransactions
-    .filter((t) => t?.status === 'paid')
-    .reduce((sum, t) => sum + (Number.isFinite(Number(t?.amount_inr)) ? Number(t.amount_inr) : 0), 0);
+  const paidRevenueInr = transactions
+    .filter((t) => String(t.status || '').toLowerCase() === 'paid')
+    .reduce((sum, t) => {
+      const n = Number(t.amount_inr ?? t.amountInr ?? 0);
+      return sum + (Number.isFinite(n) ? n : 0);
+    }, 0);
 
-  const autoPausedWorkflows = safeWorkflows.filter(
-    (w) => !w?.is_active && Boolean(w?.paused_reason)
+  const blockedUsers = profiles.filter((p) => {
+    const st = String(p.account_status || p.status || '').toLowerCase();
+    return Boolean(p.is_blocked) || st === 'banned' || st === 'suspended';
+  }).length;
+
+  const autoPausedWorkflows = workflows.filter(
+    (w) => !Boolean(w.is_active) && Boolean(w.paused_reason)
   ).length;
+
+  const sysRec = asRecord(sys);
 
   return NextResponse.json({
     stats: {
-      totalUsers: safeProfiles.length,
-      blockedUsers: safeProfiles.filter(
-        (p) => p?.is_blocked || p?.account_status === 'banned' || p?.account_status === 'suspended'
-      ).length,
-      totalWorkflows: safeWorkflows.length,
-      activeWorkflows: safeWorkflows.filter((w) => Boolean(w?.is_active)).length,
+      totalUsers: profiles.length,
+      blockedUsers,
+      totalWorkflows: workflows.length,
+      activeWorkflows: workflows.filter((w) => Boolean(w.is_active)).length,
       autoPausedWorkflows,
-      totalLogs: safeLogs.length,
-      successRuns: safeLogs.filter((l) => l?.status === 'success').length,
-      failedRuns: safeLogs.filter((l) => l?.status === 'failed').length,
+      totalModules: modules.length,
+      totalLogs: logs.length,
+      successRuns: logs.filter((l) => String(l.status || '').toLowerCase() === 'success').length,
+      failedRuns: logs.filter((l) => String(l.status || '').toLowerCase() === 'failed').length,
       paidRevenueInr,
-      globalCronPaused: Boolean(sys?.global_cron_paused),
-      maintenanceMode: Boolean(sys?.maintenance_mode),
-      razorpayEnabled: Boolean(sys?.razorpay_enabled && sys?.razorpay_key_id),
+      openTickets: tickets.filter((t) => String(t.status || 'Open').toLowerCase() !== 'resolved').length,
+      pendingRequests: appRequests.filter((r) => String(r.status || '').toLowerCase() === 'under review').length,
+      activeBroadcasts: broadcasts.filter((b) => Boolean(b.isActive ?? b.is_active)).length,
+      activeFlags: flags.filter((f) => String(f.environment || 'off') === 'production').length,
+      globalCronPaused: Boolean(sysRec.global_cron_paused),
+      maintenanceMode: Boolean(sysRec.maintenance_mode),
+      razorpayEnabled: Boolean(sysRec.razorpay_enabled && sysRec.razorpay_key_id),
+      siteName: String(sysRec.site_name || 'Sparkflow'),
     },
-    recentLogs: safeLogs.slice(0, 25),
-    recentTransactions: safeTransactions.slice(0, 25),
+    recentLogs: logs.slice(0, 25),
+    recentTransactions: transactions.slice(0, 25),
   });
 }
