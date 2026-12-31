@@ -178,5 +178,11 @@ service cloud.firestore {
       allow read: if isSignedIn() && (request.auth.uid == ownerId || isAdmin());
       allow write: if false;
     }
+    
+    // Real-time User API Tokens (owner or admin can read)
+    match /api_tokens/{tokenId} {
+      allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
+      allow write: if false;
+    }
   }
 }
