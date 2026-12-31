@@ -9,7 +9,7 @@ export const dynamic = 'force-dynamic';
 export async function GET() {
   const user = await getRequestUser();
   if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-  if (user.profile.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
+  if (user.profile?.role !== 'admin') return NextResponse.json({ error: 'Forbidden' }, { status: 403 });
 
   const [profiles, workflows, logs, transactions, sys] = await Promise.all([
     fsQuery<Profile>('profiles', { limit: 500 }).catch(() => [] as Profile[]),
@@ -25,30 +25,37 @@ export async function GET() {
     getSystemSettings().catch(() => null),
   ]);
 
-  const paidRevenueInr = transactions
-    .filter((t) => t.status === 'paid')
-    .reduce((sum, t) => sum + Number(t.amount_inr || 0), 0);
+  const safeProfiles = Array.isArray(profiles) ? profiles : [];
+  const safeWorkflows = Array.isArray(workflows) ? workflows : [];
+  const safeLogs = Array.isArray(logs) ? logs : [];
+  const safeTransactions = Array.isArray(transactions) ? transactions : [];
 
-  const failedRuns = logs.filter((l) => l.status === 'failed').length;
-  const successRuns = logs.filter((l) => l.status === 'success').length;
-  const activeWorkflows = workflows.filter((w) => w.is_active).length;
-  const blockedUsers = profiles.filter((p) => p.is_blocked || p.account_status === 'banned' || p.account_status === 'suspended').length;
+  const paidRevenueInr = safeTransactions
+    .filter((t) => t?.status === 'paid')
+    .reduce((sum, t) => sum + (Number.isFinite(Number(t?.amount_inr)) ? Number(t.amount_inr) : 0), 0);
+
+  const autoPausedWorkflows = safeWorkflows.filter(
+    (w) => !w?.is_active && Boolean(w?.paused_reason)
+  ).length;
 
   return NextResponse.json({
     stats: {
-      totalUsers: profiles.length,
-      blockedUsers,
-      totalWorkflows: workflows.length,
-      activeWorkflows,
-      totalLogs: logs.length,
-      successRuns,
-      failedRuns,
+      totalUsers: safeProfiles.length,
+      blockedUsers: safeProfiles.filter(
+        (p) => p?.is_blocked || p?.account_status === 'banned' || p?.account_status === 'suspended'
+      ).length,
+      totalWorkflows: safeWorkflows.length,
+      activeWorkflows: safeWorkflows.filter((w) => Boolean(w?.is_active)).length,
+      autoPausedWorkflows,
+      totalLogs: safeLogs.length,
+      successRuns: safeLogs.filter((l) => l?.status === 'success').length,
+      failedRuns: safeLogs.filter((l) => l?.status === 'failed').length,
       paidRevenueInr,
       globalCronPaused: Boolean(sys?.global_cron_paused),
       maintenanceMode: Boolean(sys?.maintenance_mode),
       razorpayEnabled: Boolean(sys?.razorpay_enabled && sys?.razorpay_key_id),
     },
-    recentLogs: logs.slice(0, 25),
-    recentTransactions: transactions.slice(0, 25),
+    recentLogs: safeLogs.slice(0, 25),
+    recentTransactions: safeTransactions.slice(0, 25),
   });
 }
