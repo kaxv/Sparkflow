@@ -1,29 +1,12 @@
-import { ensureSeedData } from '@/lib/firebase/bootstrap';
-import { fsQuery } from '@/lib/firebase/firestore-rest';
-import { AdminModulesClient } from '@/components/AdminModulesClient';
-import { PageErrorBanner } from '@/components/PageErrorBanner';
-import type { ModuleDefinition } from '@/lib/types';
+import { redirect } from 'next/navigation';
+import { getSessionProfile } from '@/lib/auth';
+import { AdminModulesClient } from '@/components/admin/AdminModulesClient';
 
 export const dynamic = 'force-dynamic';
 
-export default async function AdminModulesPage() {
-  let modules: ModuleDefinition[] = [];
-  let loadError: string | null = null;
-
-  try {
-    await ensureSeedData();
-    modules = await fsQuery<ModuleDefinition>('module_definitions', {
-      orderBy: [{ field: 'sort_order', direction: 'ASCENDING' }],
-    });
-  } catch (err) {
-    console.error('[admin/modules] load error:', err);
-    loadError = err instanceof Error ? err.message : String(err);
-  }
-
-  return (
-    <div className="space-y-4">
-      {loadError && <PageErrorBanner title="Could not load modules" message={loadError} />}
-      <AdminModulesClient initialModules={modules} />
-    </div>
-  );
+export default async function Page() {
+  const session = await getSessionProfile().catch(() => null);
+  if (!session || !session.profile) redirect('/login');
+  if (session.profile.role !== 'admin') redirect('/dashboard');
+  return <AdminModulesClient />;
 }
