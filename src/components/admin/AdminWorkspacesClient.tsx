@@ -1,107 +1,135 @@
 'use client';
-import { useState } from 'react';
-import { Ban, Building2, Play, Search, Sliders } from 'lucide-react';
-import type { AdminWorkspaceRecord } from '@/lib/admin-types';
-import { AdminConfirmDialog } from './AdminConfirmDialog';
+
+import { useCallback, useEffect, useState } from 'react';
+import { Building2, Edit3, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useAdmin } from './AdminProvider';
-import { CustomSelect } from '@/components/CustomSelect';
+import { AdminModal, CollectionBadge, numField, strField } from './AdminUiHelpers';
+
+const EMPTY = { name: '', ownerName: '', ownerEmail: '', plan: 'Free', membersCount: '1', opsLimit: '1000', storageLimitMb: '500', status: 'Active' };
 
 export function AdminWorkspacesClient() {
-  const { workspaces, updateAdminState, recordAudit, pushToast } = useAdmin();
-  const [q, setQ] = useState('');
-  const [statusFilter, setStatusFilter] = useState('all');
-  const [suspendTarget, setSuspendTarget] = useState<AdminWorkspaceRecord | null>(null);
-  const [overrideTarget, setOverrideTarget] = useState<AdminWorkspaceRecord | null>(null);
-  const [opsLimitDraft, setOpsLimitDraft] = useState('');
+  const { pushToast } = useAdmin();
+  const [items, setItems] = useState<Record<string, unknown>[]>([]);
+  const [autoCreated, setAutoCreated] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editId, setEditId] = useState<string | null>(null);
+  const [form, setForm] = useState(EMPTY);
 
-  const visible = workspaces.filter((w) => {
-    if (statusFilter !== 'all' && w.status !== statusFilter) return false;
-    const s = q.trim().toLowerCase();
-    return !s || w.name.toLowerCase().includes(s) || w.ownerEmail.toLowerCase().includes(s);
-  });
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/admin/workspaces', { cache: 'no-store' });
+      if (!res.ok) return;
+      const d = (await res.json()) as { items?: Record<string, unknown>[]; collectionStatus?: { autoCreated?: boolean } };
+      setItems(Array.isArray(d.items) ? d.items : []);
+      setAutoCreated(Boolean(d.collectionStatus?.autoCreated));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
-  function toggleStatus(ws: AdminWorkspaceRecord, next: AdminWorkspaceRecord['status']) {
-    updateAdminState((p) => ({
-      ...p,
-      workspaces: p.workspaces.map((x) => (x.id === ws.id ? { ...x, status: next } : x)),
-    }));
-    recordAudit('workspace.status_changed', `ws:${ws.name}`, { status: ws.status }, { status: next });
-    pushToast(next === 'Suspended' ? 'warning' : 'success', `Workspace ${next}`, ws.name);
+  useEffect(() => { void load(); }, [load]);
+
+  function openNew() { setEditId(null); setForm(EMPTY); setModalOpen(true); }
+  function openEdit(item: Record<string, unknown>) {
+    setEditId(strField(item, 'id'));
+    setForm({
+      name: strField(item, 'name'),
+      ownerName: strField(item, 'ownerName'),
+      ownerEmail: strField(item, 'ownerEmail'),
+      plan: strField(item, 'plan', 'Free'),
+      membersCount: String(numField(item, 'membersCount', 1)),
+      opsLimit: String(numField(item, 'opsLimit', 1000)),
+      storageLimitMb: String(numField(item, 'storageLimitMb', 500)),
+      status: strField(item, 'status', 'Active'),
+    });
+    setModalOpen(true);
+  }
+
+  async function save() {
+    if (!form.name.trim()) { pushToast('error', 'Workspace name is required'); return; }
+    const payload = {
+      ...(editId ? { id: editId } : {}),
+      name: form.name.trim(),
+      ownerName: form.ownerName.trim(),
+      ownerEmail: form.ownerEmail.trim(),
+      plan: form.plan,
+      membersCount: Number(form.membersCount || 1),
+      opsLimit: Number(form.opsLimit || 1000),
+      storageLimitMb: Number(form.storageLimitMb || 500),
+      status: form.status,
+    };
+    const res = await fetch('/api/admin/workspaces', {
+      method: editId ? 'PATCH' : 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) { pushToast('error', 'Save failed'); return; }
+    pushToast('success', editId ? 'Workspace updated' : 'Workspace created');
+    setModalOpen(false);
+    void load();
+  }
+
+  async function remove(id: string) {
+    const res = await fetch(`/api/admin/workspaces?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+    if (!res.ok) { pushToast('error', 'Delete failed'); return; }
+    setItems((prev) => prev.filter((x) => strField(x, 'id') !== id));
+    pushToast('success', 'Workspace deleted');
   }
 
   return (
     <div className="mx-auto max-w-[1440px] space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
-        <div className="relative flex-1 min-w-[220px]">
-          <Search className="pointer-events-none absolute left-3 top-2.5 h-3.5 w-3.5 text-slate-400" />
-          <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search workspace or owner email..." className="w-full rounded-xl border border-slate-200 bg-slate-50 pl-8 pr-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950" />
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div className="space-y-1">
+          <h1 className="flex items-center gap-2 text-base font-extrabold"><Building2 className="h-5 w-5 text-indigo-500" /> Workspaces &amp; Teams ({items.length})</h1>
+          <CollectionBadge name="workspaces" autoCreated={autoCreated} />
         </div>
-        <CustomSelect compact className="w-40" value={statusFilter} onChange={setStatusFilter} options={[{ value: 'all', label: 'All Status' }, { value: 'Active', label: 'Active' }, { value: 'Paused', label: 'Paused' }, { value: 'Suspended', label: 'Suspended' }]} />
+        <div className="flex gap-2">
+          <button type="button" onClick={openNew} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-semibold text-white"><Plus className="h-3.5 w-3.5" /> Add Workspace</button>
+          <button type="button" onClick={() => void load()} className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold dark:border-slate-700"><RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} /> Refresh</button>
+        </div>
       </div>
 
       <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <table className="w-full min-w-[820px] text-left text-xs">
-          <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
-            <tr><th className="px-4 py-3">Workspace</th><th className="px-4 py-3">Owner</th><th className="px-4 py-3">Plan</th><th className="px-4 py-3">Seats</th><th className="px-4 py-3">Ops Usage</th><th className="px-4 py-3">Storage</th><th className="px-4 py-3">Status</th><th className="px-4 py-3 text-right">Actions</th></tr>
-          </thead>
-          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-            {visible.map((ws) => {
-              const opsPct = Math.min(100, Math.round((ws.opsUsed / Math.max(1, ws.opsLimit)) * 100));
-              return (
-                <tr key={ws.id}>
-                  <td className="px-4 py-3 font-bold flex items-center gap-2"><Building2 className="h-4 w-4 text-amber-500" /> {ws.name}</td>
-                  <td className="px-4 py-3"><p className="font-medium">{ws.ownerName}</p><p className="text-[10px] text-slate-400">{ws.ownerEmail}</p></td>
-                  <td className="px-4 py-3"><span className="rounded bg-indigo-500/15 px-2 py-0.5 text-[10px] font-bold text-indigo-600 dark:text-indigo-300">{ws.plan}</span></td>
-                  <td className="px-4 py-3">{ws.membersCount}</td>
-                  <td className="px-4 py-3 w-40">
-                    <p className="text-[10px] font-mono">{ws.opsUsed.toLocaleString()} / {ws.opsLimit.toLocaleString()}</p>
-                    <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800"><div className={`h-full rounded-full ${opsPct >= 90 ? 'bg-rose-500' : 'bg-amber-500'}`} style={{ width: `${opsPct}%` }} /></div>
-                  </td>
-                  <td className="px-4 py-3 font-mono text-[11px]">{ws.storageUsedMb} / {ws.storageLimitMb} MB</td>
-                  <td className="px-4 py-3"><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${ws.status === 'Active' ? 'bg-emerald-500/15 text-emerald-600' : ws.status === 'Paused' ? 'bg-amber-500/15 text-amber-600' : 'bg-rose-500/15 text-rose-500'}`}>{ws.status}</span></td>
-                  <td className="px-4 py-3 text-right space-x-1 whitespace-nowrap">
-                    <button type="button" onClick={() => { setOverrideTarget(ws); setOpsLimitDraft(String(ws.opsLimit)); }} className="rounded-lg border p-1.5 text-indigo-500 dark:border-slate-700" title="Override Limit"><Sliders className="h-3.5 w-3.5" /></button>
-                    {ws.status === 'Active' ? (
-                      <button type="button" onClick={() => setSuspendTarget(ws)} className="rounded-lg border p-1.5 text-rose-500 dark:border-slate-700" title="Suspend"><Ban className="h-3.5 w-3.5" /></button>
-                    ) : (
-                      <button type="button" onClick={() => toggleStatus(ws, 'Active')} className="rounded-lg border p-1.5 text-emerald-500 dark:border-slate-700" title="Reactivate"><Play className="h-3.5 w-3.5" /></button>
-                    )}
-                  </td>
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
+        {loading ? <div className="flex justify-center p-10 text-sm text-slate-500"><Loader2 className="mr-2 h-4 w-4 animate-spin" /> Loading workspaces...</div> : (
+          <table className="w-full min-w-[680px] text-left text-xs">
+            <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
+              <tr><th className="px-4 py-2.5">Name</th><th className="px-4 py-2.5">Owner</th><th className="px-4 py-2.5">Plan</th><th className="px-4 py-2.5">Members / Ops Limit</th><th className="px-4 py-2.5">Status</th><th className="px-4 py-2.5">Actions</th></tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {items.map((w) => {
+                const id = strField(w, 'id');
+                return (
+                  <tr key={id}>
+                    <td className="px-4 py-2.5 font-semibold">{strField(w, 'name')}</td>
+                    <td className="px-4 py-2.5"><p>{strField(w, 'ownerName', '—')}</p><p className="text-[10px] text-slate-400">{strField(w, 'ownerEmail')}</p></td>
+                    <td className="px-4 py-2.5 font-mono text-[11px]">{strField(w, 'plan', 'Free')}</td>
+                    <td className="px-4 py-2.5 font-mono text-[11px]">{numField(w, 'membersCount', 1)} · {numField(w, 'opsLimit', 1000).toLocaleString()}</td>
+                    <td className="px-4 py-2.5"><span className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${strField(w, 'status') === 'Active' ? 'bg-emerald-500/15 text-emerald-600' : 'bg-rose-500/15 text-rose-500'}`}>{strField(w, 'status', 'Active')}</span></td>
+                    <td className="px-4 py-2.5"><div className="flex gap-1.5"><button type="button" onClick={() => openEdit(w)} className="rounded-lg border border-slate-200 p-1.5 dark:border-slate-700"><Edit3 className="h-3 w-3" /></button><button type="button" onClick={() => void remove(id)} className="rounded-lg border border-rose-500/30 p-1.5 text-rose-500"><Trash2 className="h-3 w-3" /></button></div></td>
+                  </tr>
+                );
+              })}
+              {items.length === 0 && <tr><td colSpan={6} className="px-4 py-8 text-center text-slate-400">No workspaces yet. Click <b>Add Workspace</b> to create the first real record.</td></tr>}
+            </tbody>
+          </table>
+        )}
       </div>
 
-      {overrideTarget && (
-        <div className="fixed inset-0 z-[130] flex items-center justify-center bg-black/60 p-4">
-          <div className="w-full max-w-sm space-y-3 rounded-2xl border bg-white p-5 dark:border-slate-700 dark:bg-slate-900">
-            <h3 className="text-sm font-bold">Override Ops Cap — {overrideTarget.name}</h3>
-            <input type="number" min={1000} value={opsLimitDraft} onChange={(e) => setOpsLimitDraft(e.target.value)} className="w-full rounded-xl border px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950" />
-            <div className="flex justify-end gap-2">
-              <button type="button" onClick={() => setOverrideTarget(null)} className="rounded-xl border px-3 py-1.5 text-xs dark:border-slate-700">Cancel</button>
-              <button type="button" onClick={() => {
-                const nextCap = Math.max(100, Number(opsLimitDraft) || overrideTarget.opsLimit);
-                updateAdminState((p) => ({ ...p, workspaces: p.workspaces.map((x) => (x.id === overrideTarget.id ? { ...x, opsLimit: nextCap } : x)) }));
-                recordAudit('workspace.limit_overridden', `ws:${overrideTarget.name}`, { opsLimit: overrideTarget.opsLimit }, { opsLimit: nextCap });
-                pushToast('success', 'Workspace Quota Updated');
-                setOverrideTarget(null);
-              }} className="rounded-xl bg-amber-500 px-4 py-1.5 text-xs font-bold text-slate-950">Save Override</button>
-            </div>
-          </div>
+      <AdminModal open={modalOpen} title={editId ? 'Edit Workspace' : 'Add Workspace'} onClose={() => setModalOpen(false)}>
+        <div className="grid gap-3 text-xs sm:grid-cols-2">
+          <div><label className="mb-1 block font-semibold">Workspace Name *</label><input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Plan</label><select value={form.plan} onChange={(e) => setForm((f) => ({ ...f, plan: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option>Free</option><option>Starter</option><option>Pro</option><option>Team</option><option>Enterprise</option></select></div>
+          <div><label className="mb-1 block font-semibold">Owner Name</label><input value={form.ownerName} onChange={(e) => setForm((f) => ({ ...f, ownerName: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Owner Email</label><input value={form.ownerEmail} onChange={(e) => setForm((f) => ({ ...f, ownerEmail: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Members Count</label><input type="number" value={form.membersCount} onChange={(e) => setForm((f) => ({ ...f, membersCount: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Monthly Ops Limit</label><input type="number" value={form.opsLimit} onChange={(e) => setForm((f) => ({ ...f, opsLimit: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Storage Limit (MB)</label><input type="number" value={form.storageLimitMb} onChange={(e) => setForm((f) => ({ ...f, storageLimitMb: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950" /></div>
+          <div><label className="mb-1 block font-semibold">Status</label><select value={form.status} onChange={(e) => setForm((f) => ({ ...f, status: e.target.value }))} className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"><option>Active</option><option>Paused</option><option>Suspended</option></select></div>
         </div>
-      )}
-
-      <AdminConfirmDialog
-        open={Boolean(suspendTarget)}
-        title="Suspend Workspace?"
-        message={`All live scenarios inside "${suspendTarget?.name}" will pause immediately to stop abusive runs.`}
-        requireText="SUSPEND"
-        confirmLabel="Suspend Workspace"
-        onConfirm={() => { if (suspendTarget) toggleStatus(suspendTarget, 'Suspended'); setSuspendTarget(null); }}
-        onCancel={() => setSuspendTarget(null)}
-      />
+        <div className="mt-4 flex justify-end gap-2"><button type="button" onClick={() => setModalOpen(false)} className="rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold dark:border-slate-700">Cancel</button><button type="button" onClick={() => void save()} className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white">Save Workspace</button></div>
+      </AdminModal>
     </div>
   );
 }
