@@ -1,253 +1,434 @@
 'use client';
+
 import { useEffect, useState } from 'react';
-import { Bell, Mail, Save, Send } from 'lucide-react';
+import {
+  Bell,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Mail,
+  RefreshCw,
+  Save,
+  Send,
+  XCircle,
+} from 'lucide-react';
 import type { AlertChannel, EmailProviderType, ExecutionLog, UserAlertSettings } from '@/lib/types';
 import { CustomSelect } from './CustomSelect';
 
-const APPS_SCRIPT_SNIPPET = `function doPost(e) {
-  var d = JSON.parse(e.postData.contents);
-  GmailApp.sendEmail(d.to, d.subject, d.body);
-  return ContentService.createTextOutput(JSON.stringify({ ok: true }))
-    .setMimeType(ContentService.MimeType.JSON);
-}`;
+const CHANNEL_OPTIONS = [
+  { value: 'none', label: 'Disabled (No Alerts)' },
+  { value: 'telegram', label: 'Telegram Bot Only' },
+  { value: 'email', label: 'Email Only' },
+  { value: 'both', label: 'Both (Telegram + Email)' },
+];
 
-export function AlertsClient({ userEmail }: { userEmail: string }) {
-  const [channel, setChannel] = useState<AlertChannel>('none');
-  const [autoPause, setAutoPause] = useState(true);
-  const [botToken, setBotToken] = useState('');
-  const [chatId, setChatId] = useState('');
-  const [threadId, setThreadId] = useState('');
-  const [emailProvider, setEmailProvider] = useState<EmailProviderType>('gmail');
-  const [gmailUser, setGmailUser] = useState(userEmail);
-  const [gmailPass, setGmailPass] = useState('');
-  const [relayUrl, setRelayUrl] = useState('');
-  const [emailApiKey, setEmailApiKey] = useState('');
-  const [emailFrom, setEmailFrom] = useState('');
-  const [emailTo, setEmailTo] = useState(userEmail);
-  const [alertLogs, setAlertLogs] = useState<ExecutionLog[]>([]);
+const EMAIL_PROVIDER_OPTIONS = [
+  { value: 'gmail', label: 'Gmail App Password (SMTPS 465)' },
+  { value: 'gmail_relay', label: 'Gmail Apps Script Relay (HTTPS)' },
+  { value: 'resend', label: 'Resend API' },
+  { value: 'brevo', label: 'Brevo API' },
+  { value: 'system', label: 'Use Admin Global Provider' },
+];
+
+export function AlertsClient({
+  userId,
+  initialSettings,
+  initialLogs,
+}: {
+  userId: string;
+  initialSettings: UserAlertSettings;
+  initialLogs: ExecutionLog[];
+}) {
+  const [settings, setSettings] = useState<UserAlertSettings>(initialSettings);
+  const [logs, setLogs] = useState<ExecutionLog[]>(initialLogs);
+  const [showSecrets, setShowSecrets] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [testing, setTesting] = useState<string | null>(null);
-  const [msg, setMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [testing, setTesting] = useState<'telegram' | 'email' | 'both' | null>(null);
+  const [toast, setToast] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
 
+  const showToast = (kind: 'ok' | 'err', text: string) => {
+    setToast({ kind, text });
+    setTimeout(() => setToast(null), 3200);
+  };
+
+  // Real-time Firestore listener for alert settings & failure logs
   useEffect(() => {
-    fetch('/api/settings')
-      .then((r) => (r.ok ? r.json() : null))
-      .then((d: { alert_settings?: UserAlertSettings; alert_logs?: ExecutionLog[] } | null) => {
-        if (!d) return;
-        const a = d.alert_settings;
-        if (a) {
-          setChannel(a.default_channel ?? 'none');
-          setAutoPause(a.auto_pause_default ?? true);
-          setBotToken(a.telegram_bot_token || '');
-          setChatId(a.telegram_chat_id || '');
-          setThreadId(a.telegram_thread_id || '');
-          setEmailProvider(a.email_provider || 'gmail');
-          if (a.gmail_user) setGmailUser(a.gmail_user);
-          setGmailPass(a.gmail_app_password || '');
-          setRelayUrl(a.gmail_relay_url || '');
-          setEmailApiKey(a.email_api_key || '');
-          setEmailFrom(a.email_from || '');
-          if (a.email_to) setEmailTo(a.email_to);
-        }
-        setAlertLogs(d.alert_logs ?? []);
-      })
-      .catch(() => {});
-  }, []);
+    if (!userId) return;
+    let active = true;
+    const unsubs: (() => void)[] = [];
 
-  async function save(e: React.FormEvent) {
+    void (async () => {
+      try {
+        const [{ collection, doc, onSnapshot, query, where }, { getFirebaseDb }] = await Promise.all([
+          import('firebase/firestore'),
+          import('@/lib/firebase/client'),
+        ]);
+        if (!active) return;
+        const db = getFirebaseDb();
+
+        unsubs.push(
+          onSnapshot(
+            doc(db, 'profiles', userId),
+            (snap) => {
+              if (!active || !snap.exists()) return;
+              const data = snap.data() as { alert_settings?: UserAlertSettings; email?: string };
+              if (data.alert_settings) {
+                setSettings((prev) => ({
+                  ...prev,
+                  ...data.alert_settings,
+                  email_to: data.alert_settings?.email_to || prev.email_to || data.email || '',
+                }));
+              }
+            },
+            () => {}
+          )
+        );
+
+        unsubs.push(
+          onSnapshot(
+            query(collection(db, 'execution_logs'), where('user_id', '==', userId)),
+            (snap) => {
+              if (!active) return;
+              const rows: ExecutionLog[] = [];
+              snap.forEach((d) =>
+                rows.push({ ...(d.data() as Omit<ExecutionLog, 'id'>), id: d.id })
+              );
+              rows.sort(
+                (a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime()
+              );
+              setLogs(
+                rows.filter((l) => l.status === 'failed' || Boolean(l.metadata?.alert_result)).slice(0, 20)
+              );
+            },
+            () => {}
+          )
+        );
+      } catch {}
+    })();
+
+    return () => {
+      active = false;
+      for (const u of unsubs) u();
+    };
+  }, [userId]);
+
+  async function saveSettings(e: React.FormEvent) {
     e.preventDefault();
     setSaving(true);
-    setMsg(null);
-    const res = await fetch('/api/settings', {
-      method: 'PATCH',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        alert_settings: {
-          default_channel: channel,
-          auto_pause_default: autoPause,
-          telegram_bot_token: botToken,
-          telegram_chat_id: chatId,
-          telegram_thread_id: threadId,
-          email_provider: emailProvider,
-          gmail_user: gmailUser,
-          gmail_app_password: gmailPass,
-          gmail_relay_url: relayUrl,
-          email_api_key: emailApiKey,
-          email_from: emailFrom,
-          email_to: emailTo,
-        },
-      }),
-    });
-    setSaving(false);
-    setMsg(res.ok ? { kind: 'ok', text: 'Alert settings saved & encrypted!' } : { kind: 'err', text: 'Could not save settings.' });
+    try {
+      const res = await fetch('/api/alerts', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(settings),
+      });
+      const data = (await res.json().catch(() => ({}))) as { ok?: boolean; error?: string };
+      if (res.ok && data.ok) {
+        showToast('ok', 'Alert channels saved in Firestore!');
+      } else {
+        showToast('err', data.error || 'Failed to save alert settings.');
+      }
+    } finally {
+      setSaving(false);
+    }
   }
 
-  async function sendTest(target: 'telegram' | 'email') {
+  async function sendTest(target: 'telegram' | 'email' | 'both') {
     setTesting(target);
-    setMsg(null);
-    const res = await fetch('/api/alerts/test', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ target }),
-    });
-    const data = (await res.json().catch(() => ({}))) as { ok?: boolean; results?: { telegram?: string; email?: string } };
-    setTesting(null);
-    const val = target === 'telegram' ? data.results?.telegram : data.results?.email;
-    setMsg(res.ok ? { kind: 'ok', text: `Test ${target} alert delivered (${val})!` } : { kind: 'err', text: `Test ${target} failed: ${val || 'Error'}` });
+    try {
+      const res = await fetch('/api/alerts/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ target }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        results?: { telegram?: string; email?: string };
+      };
+      if (res.ok && data.ok) {
+        showToast('ok', `Test alert sent (${target})!`);
+      } else {
+        const msg = [data.results?.telegram, data.results?.email].filter(Boolean).join(' | ');
+        showToast('err', msg || 'Test alert failed.');
+      }
+    } finally {
+      setTesting(null);
+    }
   }
+
+  async function refresh() {
+    const res = await fetch('/api/alerts');
+    if (res.ok) {
+      const data = (await res.json()) as {
+        alert_settings: UserAlertSettings;
+        alert_logs: ExecutionLog[];
+      };
+      setSettings(data.alert_settings);
+      setLogs(data.alert_logs);
+      showToast('ok', 'Synced with Firestore');
+    }
+  }
+
+  const tgActive = settings.default_channel === 'telegram' || settings.default_channel === 'both';
+  const emailActive = settings.default_channel === 'email' || settings.default_channel === 'both';
 
   return (
-    <div className="max-w-3xl space-y-6">
-      <div>
-        <h1 className="text-xl font-bold flex items-center gap-2"><Bell className="h-5 w-5 text-amber-500" /> Failure Alerts Center</h1>
-        <p className="text-xs text-slate-500">Jab bhi koi automation fail hoga, Telegram ya aapke Personal Gmail (App Password) par instant alert jayega.</p>
+    <div className="mx-auto max-w-[1440px] space-y-5">
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
+        <div>
+          <h2 className="flex items-center gap-2 text-sm font-bold">
+            <Bell className="h-4 w-4 text-indigo-500" /> Alert Channels
+          </h2>
+          <p className="text-xs text-slate-500">
+            Real-time failure alerts via Telegram &amp; Email · Zero dummy data.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSecrets((v) => !v)}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold hover:border-indigo-500 dark:border-slate-700"
+          >
+            {showSecrets ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            {showSecrets ? 'Hide Tokens' : 'Show Tokens'}
+          </button>
+          <button
+            type="button"
+            onClick={() => void refresh()}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 px-3 py-2 text-xs font-semibold hover:border-indigo-500 dark:border-slate-700"
+          >
+            <RefreshCw className="h-3.5 w-3.5" /> Refresh
+          </button>
+        </div>
       </div>
 
-      {msg && (
-        <div className={`rounded-xl border px-4 py-2.5 text-xs font-medium ${msg.kind === 'ok' ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'border-rose-500/40 bg-rose-500/10 text-rose-500'}`}>
-          {msg.text}
+      {toast && (
+        <div
+          className={`inline-flex items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold ${
+            toast.kind === 'ok'
+              ? 'border-emerald-500/40 bg-emerald-500/10 text-emerald-600 dark:text-emerald-300'
+              : 'border-rose-500/40 bg-rose-500/10 text-rose-500'
+          }`}
+        >
+          {toast.kind === 'ok' ? <CheckCircle2 className="h-3.5 w-3.5" /> : <XCircle className="h-3.5 w-3.5" />}
+          {toast.text}
         </div>
       )}
 
-      <form onSubmit={(e) => void save(e)} className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="grid gap-4 sm:grid-cols-2">
+      <form
+        onSubmit={(e) => void saveSettings(e)}
+        className="space-y-5 rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="grid gap-4 sm:grid-cols-2 items-center">
           <div>
-            <label className="mb-1 block text-[11px] font-medium">Default Failure Alert Channel</label>
+            <label className="mb-1 block text-xs font-semibold">Default Alert Channel</label>
             <CustomSelect
-              value={channel}
-              onChange={(v) => setChannel(v as AlertChannel)}
-              options={[
-                { label: 'Disabled (No Alerts)', value: 'none' },
-                { label: 'Telegram Only', value: 'telegram' },
-                { label: 'Email Only (Personal Gmail / API)', value: 'email' },
-                { label: 'Both (Telegram + Email)', value: 'both' },
-              ]}
+              compact
+              value={settings.default_channel}
+              onChange={(v) => setSettings((s) => ({ ...s, default_channel: v as AlertChannel }))}
+              options={CHANNEL_OPTIONS}
             />
           </div>
-          <div className="flex items-center pt-5">
-            <button type="button" onClick={() => setAutoPause((v) => !v)} className="flex items-center gap-2 text-xs font-medium">
-              <span className={`h-5 w-9 rounded-full p-0.5 transition ${autoPause ? 'bg-rose-500' : 'bg-slate-300 dark:bg-slate-700'}`}>
-                <span className={`block h-4 w-4 rounded-full bg-white transition-transform ${autoPause ? 'translate-x-4' : 'translate-x-0'}`} />
-              </span>
-              Auto-pause failed automation
-            </button>
-          </div>
+          <label className="flex items-center gap-2 pt-4 text-xs font-medium">
+            <input
+              type="checkbox"
+              checked={settings.auto_pause_default !== false}
+              onChange={(e) => setSettings((s) => ({ ...s, auto_pause_default: e.target.checked }))}
+              className="h-4 w-4 accent-indigo-600"
+            />
+            Auto-pause failing scenarios by default
+          </label>
         </div>
 
         {/* Telegram Section */}
-        <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-sky-500 flex items-center gap-1.5"><Send className="h-3.5 w-3.5" /> Telegram Failure Alerts</h2>
-            <button type="button" disabled={testing === 'telegram'} onClick={() => void sendTest('telegram')} className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-2.5 py-1 text-[11px] font-semibold text-sky-600 dark:text-sky-300">
-              {testing === 'telegram' ? 'Sending...' : 'Send Test Telegram'}
-            </button>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <input type="password" value={botToken} onChange={(e) => setBotToken(e.target.value)} placeholder="Bot Token (Encrypted)" className="rounded-lg border px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-950" />
-            <input value={chatId} onChange={(e) => setChatId(e.target.value)} placeholder="-100... or t.me/c/ link" className="rounded-lg border px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950" />
-            <input value={threadId} onChange={(e) => setThreadId(e.target.value)} placeholder="Topic ID (blank=General)" className="rounded-lg border px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950" />
-          </div>
-          <p className="text-[10px] text-slate-400">Tip: `https://t.me/c/3736021533/1` paste karne par system khud `-1003736021533` banata hai aur `thread_id=1` ignore kar deta hai.</p>
-        </div>
-
-        {/* Personal Gmail / Email Section */}
-        <div className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-          <div className="flex items-center justify-between">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-rose-500 flex items-center gap-1.5"><Mail className="h-3.5 w-3.5" /> Personal Gmail / Email Failure Alerts</h2>
-            <button type="button" disabled={testing === 'email'} onClick={() => void sendTest('email')} className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1 text-[11px] font-semibold text-rose-600 dark:text-rose-300">
-              {testing === 'email' ? 'Sending...' : 'Send Test Email'}
-            </button>
-          </div>
-
-          <div className="grid gap-3 sm:grid-cols-2">
-            <div>
-              <label className="mb-1 block text-[11px] font-medium">Email Method</label>
-              <CustomSelect
-                compact
-                value={emailProvider}
-                onChange={(v) => setEmailProvider(v as EmailProviderType)}
-                options={[
-                  { label: 'Personal Gmail (16-char App Password)', value: 'gmail', description: 'Connects smtp.gmail.com:465 via Workers socket' },
-                  { label: 'Personal Gmail Apps Script Relay (HTTPS)', value: 'gmail_relay', description: 'Free HTTPS fallback using your Google account' },
-                  { label: 'Resend API Key', value: 'resend' },
-                  { label: 'Brevo API Key', value: 'brevo' },
-                  { label: 'Use Admin Global Email Provider', value: 'system' },
-                ]}
-              />
+        {tgActive && (
+          <div className="space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-sky-500">
+                <Send className="h-3.5 w-3.5" /> Telegram Bot Alerts
+              </h3>
+              <button
+                type="button"
+                disabled={testing !== null}
+                onClick={() => void sendTest('telegram')}
+                className="rounded-lg border border-sky-500/40 px-2.5 py-1 text-[11px] font-semibold text-sky-500 hover:bg-sky-500/10 disabled:opacity-40"
+              >
+                {testing === 'telegram' ? 'Sending...' : 'Send Test'}
+              </button>
             </div>
-            <div>
-              <label className="mb-1 block text-[11px] font-medium">Receive Alerts At Email</label>
-              <input type="email" value={emailTo} onChange={(e) => setEmailTo(e.target.value)} placeholder="yourname@gmail.com" className="w-full rounded-lg border px-3 py-1.5 text-xs dark:border-slate-700 dark:bg-slate-950" />
-            </div>
-          </div>
-
-          {emailProvider === 'gmail' && (
-            <div className="space-y-2">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium">Your Gmail Address</label>
-                  <input type="email" value={gmailUser} onChange={(e) => setGmailUser(e.target.value)} placeholder="you@gmail.com" className="w-full rounded-lg border px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950" />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium">16-Character Gmail App Password (Encrypted)</label>
-                  <input type="password" value={gmailPass} onChange={(e) => setGmailPass(e.target.value)} placeholder="xxxx xxxx xxxx xxxx" className="w-full rounded-lg border px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-950" />
-                </div>
+            <div className="grid gap-3 sm:grid-cols-3 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Bot Token</label>
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  value={settings.telegram_bot_token || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, telegram_bot_token: e.target.value }))}
+                  placeholder="123456:ABC-DEF..."
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950"
+                />
               </div>
-              <p className="rounded-lg bg-slate-100 p-2.5 text-[11px] text-slate-600 dark:bg-slate-950 dark:text-slate-400">
-                <b>Gmail App Password kaise banayein:</b> Google Account → Security → 2-Step Verification ON karein → <b>App passwords</b> search karke &ldquo;Sparkflow&rdquo; naam se 16-letter password generate karke upar paste karein (regular login password mat dalein). Agar Cloudflare IP par Gmail block dikhaye to upar dropdown se <b>Apps Script Relay</b> chunein.
-              </p>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Chat ID / Group Link</label>
+                <input
+                  value={settings.telegram_chat_id || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, telegram_chat_id: e.target.value }))}
+                  placeholder="-1001234567890"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Topic / Thread ID (optional)</label>
+                <input
+                  value={settings.telegram_thread_id || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, telegram_thread_id: e.target.value }))}
+                  placeholder="e.g. 42"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
             </div>
-          )}
+          </div>
+        )}
 
-          {emailProvider === 'gmail_relay' && (
-            <div className="space-y-2">
-              <input value={relayUrl} onChange={(e) => setRelayUrl(e.target.value)} placeholder="https://script.google.com/macros/s/.../exec" className="w-full rounded-lg border px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-950" />
-              <p className="text-[11px] text-slate-500">script.google.com par yeh code paste karke Web App (Anyone) deploy karein aur URL upar dalein:</p>
-              <pre className="overflow-auto rounded-lg bg-slate-950 p-2.5 text-[10px] text-emerald-300">{APPS_SCRIPT_SNIPPET}</pre>
+        {/* Email Section */}
+        {emailActive && (
+          <div className="space-y-3 border-t border-slate-100 pt-4 dark:border-slate-800">
+            <div className="flex items-center justify-between">
+              <h3 className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-emerald-500">
+                <Mail className="h-3.5 w-3.5" /> Email Alerts
+              </h3>
+              <button
+                type="button"
+                disabled={testing !== null}
+                onClick={() => void sendTest('email')}
+                className="rounded-lg border border-emerald-500/40 px-2.5 py-1 text-[11px] font-semibold text-emerald-500 hover:bg-emerald-500/10 disabled:opacity-40"
+              >
+                {testing === 'email' ? 'Sending...' : 'Send Test'}
+              </button>
             </div>
-          )}
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Provider</label>
+                <CustomSelect
+                  compact
+                  value={settings.email_provider || 'gmail'}
+                  onChange={(v) => setSettings((s) => ({ ...s, email_provider: v as EmailProviderType }))}
+                  options={EMAIL_PROVIDER_OPTIONS}
+                />
+              </div>
+              <div>
+                <label className="mb-1 block text-[11px] font-medium">Recipient Email</label>
+                <input
+                  type="email"
+                  value={settings.email_to || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, email_to: e.target.value }))}
+                  placeholder="alerts@yourdomain.com"
+                  className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            </div>
 
-          {(emailProvider === 'resend' || emailProvider === 'brevo') && (
-            <div className="grid gap-3 sm:grid-cols-2">
-              <input type="password" value={emailApiKey} onChange={(e) => setEmailApiKey(e.target.value)} placeholder="API Key (Encrypted)" className="rounded-lg border px-3 py-2 text-xs font-mono dark:border-slate-700 dark:bg-slate-950" />
-              <input type="email" value={emailFrom} onChange={(e) => setEmailFrom(e.target.value)} placeholder="Verified From Email" className="rounded-lg border px-3 py-2 text-xs dark:border-slate-700 dark:bg-slate-950" />
-            </div>
-          )}
+            {settings.email_provider === 'gmail' && (
+              <div className="grid gap-3 sm:grid-cols-2 text-xs">
+                <input
+                  type="email"
+                  value={settings.gmail_user || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, gmail_user: e.target.value }))}
+                  placeholder="you@gmail.com"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  value={settings.gmail_app_password || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, gmail_app_password: e.target.value }))}
+                  placeholder="16-char Gmail App Password"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+
+            {settings.email_provider === 'gmail_relay' && (
+              <input
+                value={settings.gmail_relay_url || ''}
+                onChange={(e) => setSettings((s) => ({ ...s, gmail_relay_url: e.target.value }))}
+                placeholder="https://script.google.com/macros/s/.../exec"
+                className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono text-xs dark:border-slate-700 dark:bg-slate-950"
+              />
+            )}
+
+            {(settings.email_provider === 'resend' || settings.email_provider === 'brevo') && (
+              <div className="grid gap-3 sm:grid-cols-2 text-xs">
+                <input
+                  type={showSecrets ? 'text' : 'password'}
+                  value={settings.email_api_key || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, email_api_key: e.target.value }))}
+                  placeholder="API Key"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 font-mono dark:border-slate-700 dark:bg-slate-950"
+                />
+                <input
+                  type="email"
+                  value={settings.email_from || ''}
+                  onChange={(e) => setSettings((s) => ({ ...s, email_from: e.target.value }))}
+                  placeholder="from@yourdomain.com"
+                  className="rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 dark:border-slate-700 dark:bg-slate-950"
+                />
+              </div>
+            )}
+          </div>
+        )}
+
+        <div className="flex flex-wrap items-center gap-2 pt-2">
+          <button
+            type="submit"
+            disabled={saving}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-5 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50"
+          >
+            {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            Save Alert Channels
+          </button>
         </div>
-
-        <button disabled={saving} className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-50">
-          <Save className="h-3.5 w-3.5" /> {saving ? 'Saving...' : 'Save Alert Settings'}
-        </button>
       </form>
 
-      {/* Recent Alert Delivery Logs */}
-      <div className="rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
-        <div className="border-b border-slate-200 px-4 py-3 dark:border-slate-800">
-          <h2 className="text-sm font-bold">Recent Failure Alerts History</h2>
+      {/* Real Failure / Alert History */}
+      <div className="overflow-x-auto rounded-2xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
+        <div className="border-b border-slate-100 px-5 py-3 dark:border-slate-800">
+          <h3 className="text-sm font-bold">Recent Failure &amp; Alert Logs ({logs.length})</h3>
         </div>
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-slate-50 uppercase text-slate-500 dark:bg-slate-800/50">
-              <tr><th className="px-4 py-2.5">Workflow</th><th className="px-4 py-2.5">Time</th><th className="px-4 py-2.5">Alerts Sent</th><th className="px-4 py-2.5">Error</th></tr>
-            </thead>
-            <tbody className="divide-y dark:divide-slate-800">
-              {alertLogs.map((l) => {
-                const ar = (l.metadata?.alert_result ?? {}) as { telegram?: string; email?: string };
-                return (
-                  <tr key={l.id}>
-                    <td className="px-4 py-2.5 font-medium">{l.workflow_name}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap text-slate-500">{new Date(l.created_at).toLocaleString()}</td>
-                    <td className="px-4 py-2.5 whitespace-nowrap">{[ar.telegram ? `TG: ${ar.telegram}` : '', ar.email ? `Email: ${ar.email}` : ''].filter(Boolean).join(' | ') || '—'}</td>
-                    <td className="px-4 py-2.5 max-w-xs truncate text-rose-500">{l.error_message || '—'}</td>
-                  </tr>
-                );
-              })}
-              {alertLogs.length === 0 && (
-                <tr><td colSpan={4} className="px-4 py-6 text-center text-slate-400">No failure alerts triggered yet.</td></tr>
-              )}
-            </tbody>
-          </table>
-        </div>
+        <table className="w-full min-w-[680px] text-left text-xs">
+          <thead className="border-b border-slate-100 bg-slate-50 text-[10px] uppercase text-slate-400 dark:border-slate-800 dark:bg-slate-950">
+            <tr>
+              <th className="px-4 py-3">Time</th>
+              <th className="px-4 py-3">Scenario</th>
+              <th className="px-4 py-3">Status</th>
+              <th className="px-4 py-3">Error / Details</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+            {logs.map((l) => (
+              <tr key={l.id}>
+                <td className="px-4 py-3 whitespace-nowrap text-[11px] text-slate-500">
+                  {l.created_at ? new Date(l.created_at).toLocaleString('en-IN') : '—'}
+                </td>
+                <td className="px-4 py-3 font-semibold">{l.workflow_name}</td>
+                <td className="px-4 py-3">
+                  <span className="rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold uppercase text-rose-500">
+                    {l.status}
+                  </span>
+                </td>
+                <td className="max-w-md truncate px-4 py-3 text-[11px] text-slate-500">
+                  {l.error_message || '—'}
+                </td>
+              </tr>
+            ))}
+            {logs.length === 0 && (
+              <tr>
+                <td colSpan={4} className="px-4 py-10 text-center text-slate-400">
+                  Abhi koi failure ya alert log record nahi hua hai.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
       </div>
     </div>
   );
