@@ -80,20 +80,35 @@ async function persistCaughtWebhook(params: {
   mode: CaptureMode;
   now: string;
   clearListening: boolean;
+  replaceOldData?: boolean;
   stepOutputs?: Record<string, Record<string, unknown>> | null;
 }) {
-  const { workflow, payload, method, mode, now, clearListening, stepOutputs } = params;
+  const {
+    workflow,
+    payload,
+    method,
+    mode,
+    now,
+    clearListening,
+    replaceOldData = false,
+    stepOutputs,
+  } = params;
   const wfRec = workflow as unknown as Record<string, unknown>;
-  // Test listen capture me fresh slate se start hoga (purani history/count replace)
   const recent = buildSafeRecentList(
-    clearListening ? [] : wfRec.recent_webhook_payloads,
+    replaceOldData ? [] : wfRec.recent_webhook_payloads,
     payload,
     method,
     mode,
     now
   );
-  const nextCount = clearListening ? 1 : Number(wfRec.captured_count || 0) + 1;
+  const nextCount = replaceOldData ? 1 : Number(wfRec.captured_count || 0) + 1;
   const storedPayload = (trimForStorage(payload, 4000, 5) ?? {}) as Record<string, unknown>;
+  const resolvedStepOutputs =
+    stepOutputs !== undefined
+      ? stepOutputs
+      : replaceOldData
+        ? {}
+        : (wfRec.last_step_outputs ?? {});
 
   const wfPatch: Record<string, unknown> = {
     last_test_payload: storedPayload,
@@ -106,8 +121,8 @@ async function persistCaughtWebhook(params: {
   if (clearListening) {
     wfPatch.is_listening_test = false;
   }
-  if (stepOutputs !== undefined) {
-    wfPatch.last_step_outputs = stepOutputs;
+  if (replaceOldData || stepOutputs !== undefined) {
+    wfPatch.last_step_outputs = resolvedStepOutputs;
   }
 
   const listenerDoc: Record<string, unknown> = {
@@ -118,8 +133,7 @@ async function persistCaughtWebhook(params: {
     last_capture_mode: mode,
     captured_count: nextCount,
     recent_webhook_payloads: recent,
-    last_step_outputs:
-      stepOutputs !== undefined ? stepOutputs : (wfRec.last_step_outputs ?? null),
+    last_step_outputs: resolvedStepOutputs,
     updated_at: now,
   };
 
@@ -269,7 +283,8 @@ async function handleWebhook(
 
   const now = new Date().toISOString();
 
-  // 1) One-shot Test Data Capture Mode ("Detect New Data" in builder)
+  // 1) One-shot Test Data Capture Mode ("Detect / Wait for New Data")
+  // replaceOldData: true ensures only the fresh payload is kept even under a race condition
   if (workflow.is_listening_test) {
     const saved = await persistCaughtWebhook({
       workflow,
@@ -278,7 +293,7 @@ async function handleWebhook(
       mode: 'test_listen',
       now,
       clearListening: true,
-      stepOutputs: null,
+      replaceOldData: true,
     });
 
     return NextResponse.json({
