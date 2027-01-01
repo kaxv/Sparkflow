@@ -453,7 +453,10 @@ export async function runScenarioInteractive(params: {
 
     for (const root of roots) {
       await traverse(root, true);
-      if (overallStatus === 'error') break;
+      for (const root of roots) {
+  await traverse(root, true);
+  if ((overallStatus as string) === 'error') break;
+}
     }
   }
 
