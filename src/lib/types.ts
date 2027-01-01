@@ -463,6 +463,7 @@ export interface Profile {
   email: string;
   full_name: string | null;
   role: 'user' | 'admin';
+  workspace_role?: 'owner' | 'admin' | 'member' | 'viewer' | string;
   max_workflows: number | null;
   bonus_operations?: number;
   email_verified?: boolean;
@@ -474,8 +475,9 @@ export interface Profile {
   account_status?: 'active' | 'suspended' | 'banned' | 'pending' | string;
   alert_settings?: UserAlertSettings;
   created_at: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
-
 
 export interface SystemSettings {
   site_name: string;
