@@ -85,7 +85,20 @@ export function WebhooksClient() {
     } else if (h.last_payload) {
       await fetch(`/api/webhooks/${h.id}`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ save_current_payload: true }) });
       setHooks((prev) => prev.map((x) => (x.id === h.id ? { ...x, saved_pinned: true, saved_payload: x.last_payload } : x)));
-      addAuditLog('webhook.saved', h.name, 'Pinned latest detected webhook payload.');
+      await fetch(`/api/webhooks/${h.id}`, {
+  method: 'PATCH',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ save_current_payload: true }),
+});
+setHooks((prev) =>
+  prev.map((x) =>
+    x.id === h.id ? { ...x, saved_pinned: true, saved_payload: x.last_payload } : x
+  )
+);
+const hookLabel = h.name || h.webhook_id || h.id;
+addAuditLog('webhook.saved', hookLabel, 'Pinned latest detected webhook payload.');
+pushToast('success', 'Data Saved & Pinned!', `${hookLabel} sample payload locked.`);
+
       pushToast('success', 'Data Saved & Pinned!', `${h.name} sample payload locked.`);
     } else {
       pushToast('warning', 'No detected data yet', 'Send a request first while detecting.');
