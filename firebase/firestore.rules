@@ -91,17 +91,34 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Webhooks (owner or admin can read live queue)
+       // Webhooks (owner or admin can read & update live listen state)
     match /webhooks/{hookId} {
-      allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
-      allow write: if false;
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.user_id == request.auth.uid ||
+        request.resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
     }
 
-    // Test Webhook Listeners (owner or admin)
+    // Test Webhook Listeners (owner or admin can toggle "Detect new data")
     match /workflow_test_listeners/{workflowId} {
-      allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
-      allow write: if false;
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.user_id == request.auth.uid ||
+        resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.user_id == request.auth.uid ||
+        request.resource.data.userId == request.auth.uid ||
+        isAdmin()
+      );
     }
+
 
     // Execution Logs (real-time dashboard sync for owner or admin)
     match /execution_logs/{logId} {
