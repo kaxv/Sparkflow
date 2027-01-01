@@ -497,12 +497,17 @@ export interface SystemSettings {
   email_api_key?: string;
   email_from?: string;
   razorpay_enabled?: boolean;
+  razorpay_mode?: 'test' | 'live' | string;
   razorpay_key_id?: string;
+  razorpay_key_secret?: string;
+  razorpay_webhook_secret?: string;
   seeded_modules_v1?: boolean;
   seeded_modules_v3?: boolean;
   seeded_modules_v4?: boolean;
   seeded_webhook_json_v1?: boolean;
   updated_at?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export interface PublicAppConfig {
