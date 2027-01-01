@@ -113,12 +113,16 @@ export function HistoryClient({ initialLogs }: { initialLogs: ExecutionLog[] }) 
                 <td className="px-4 py-3 font-semibold">{log.workflow_name}</td>
                 <td className="px-4 py-3">
                   <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${
-                    log.status === 'success' ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                      : log.status === 'failed' ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
-                        : log.status === 'running' ? 'bg-sky-500/15 text-sky-500'
-                          : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-                  }`}>
-                    {log.status === 'success' ? <CheckCircle2 className="h-3 w-3" /> : <XCircle className="h-3 w-3" />}
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+  String(log.status) === 'success'
+    ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+    : String(log.status) === 'failed'
+      ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400'
+      : String(log.status) === 'running'
+        ? 'bg-sky-500/15 text-sky-500'
+        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
+}`}
+
                     {log.status}
                   </span>
                 </td>
