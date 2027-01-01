@@ -35,9 +35,11 @@ export interface RazorpayClientConfig {
 }
 
 export interface BillingClientProps {
+  userId?: string;
   initialQuota?: Partial<BillingQuotaSummary> | null;
   initialPlans?: BillingPlan[] | null;
   initialTransactions?: BillingTransaction[] | null;
+  initialRazorpay?: Partial<RazorpayClientConfig> | null;
   initialRazorpayConfig?: Partial<RazorpayClientConfig> | null;
   userEmail?: string;
   userName?: string;
@@ -137,9 +139,11 @@ function loadRazorpayScript(): Promise<boolean> {
 }
 
 export function BillingClient({
+  userId,
   initialQuota,
   initialPlans,
   initialTransactions,
+  initialRazorpay,
   initialRazorpayConfig,
   userEmail = '',
   userName = '',
@@ -152,7 +156,7 @@ export function BillingClient({
     Array.isArray(initialTransactions) ? initialTransactions : []
   );
   const [razorpay, setRazorpay] = useState<RazorpayClientConfig>(() =>
-    normalizeRazorpay(initialRazorpayConfig)
+    normalizeRazorpay(initialRazorpay ?? initialRazorpayConfig)
   );
 
   const [cycle, setCycle] = useState<'monthly' | 'annual'>('monthly');
@@ -174,9 +178,10 @@ export function BillingClient({
   const refreshBilling = useCallback(async () => {
     setRefreshing(true);
     try {
+      const query = userId ? `?userId=${encodeURIComponent(userId)}` : '';
       const [cfgRes, txRes] = await Promise.all([
         fetch('/api/admin/billing-config', { cache: 'no-store' }).catch(() => null),
-        fetch('/api/billing/summary', { cache: 'no-store' }).catch(() => null),
+        fetch(`/api/billing/summary${query}`, { cache: 'no-store' }).catch(() => null),
       ]);
 
       if (cfgRes && cfgRes.ok) {
@@ -190,6 +195,11 @@ export function BillingClient({
               : prev.enabled,
           mode: typeof cfgData.razorpay_mode === 'string' ? cfgData.razorpay_mode : prev.mode,
           keyId: typeof cfgData.razorpay_key_id === 'string' ? cfgData.razorpay_key_id : prev.keyId,
+          creditPackOps:
+            Number(cfgData.credit_pack_ops ?? prev.creditPackOps) || prev.creditPackOps,
+          creditPackPriceInr:
+            Number(cfgData.credit_pack_price_inr ?? prev.creditPackPriceInr) ||
+            prev.creditPackPriceInr,
         }));
       }
 
@@ -212,7 +222,7 @@ export function BillingClient({
     } finally {
       setRefreshing(false);
     }
-  }, [showToast]);
+  }, [showToast, userId]);
 
   const startPayment = useCallback(
     async (req: PaymentRequest) => {
@@ -223,6 +233,7 @@ export function BillingClient({
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
+            ...(userId ? { user_id: userId } : {}),
             kind: req.kind,
             plan_id: req.kind === 'plan' ? req.planId : undefined,
             cycle,
@@ -257,7 +268,10 @@ export function BillingClient({
             const verifyRes = await fetch('/api/billing/verify', {
               method: 'POST',
               headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify(response),
+              body: JSON.stringify({
+                ...response,
+                ...(userId ? { user_id: userId } : {}),
+              }),
             });
             if (verifyRes.ok) {
               showToast('ok', 'Payment verified and credits updated.');
@@ -274,7 +288,7 @@ export function BillingClient({
         setPayingId(null);
       }
     },
-    [couponCode, cycle, razorpay.keyId, refreshBilling, showToast, userEmail, userName]
+    [couponCode, cycle, razorpay.keyId, refreshBilling, showToast, userEmail, userId, userName]
   );
 
   function printInvoice(tx: BillingTransaction) {
