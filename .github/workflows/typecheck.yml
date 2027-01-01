@@ -1,0 +1,67 @@
+name: Repo Type & File Audit
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile || bun install
+
+      - name: Full TypeScript check (all errors, no stop at first)
+        id: tsc
+        run: |
+          set +e
+          bunx tsc --noEmit --pretty false > tsc-errors.txt 2>&1
+          EXIT_CODE=$?
+          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
+          echo "Total TS errors: $(grep -c 'error TS' tsc-errors.txt || true)"
+          echo "=== Top files with errors ==="
+          grep 'error TS' tsc-errors.txt | cut -d'(' -f1 | sort | uniq -c | sort -nr || true
+          echo "=== Missing files / modules / exports / properties ==="
+          grep -E 'TS2307|TS2305|TS2339|TS2304' tsc-errors.txt || true
+
+      - name: Check missing relative/alias imports
+        run: |
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const exts = [".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.tsx"];
+            const missing = [];
+            function walk(dir) {
+              for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+                if (["node_modules", ".next", ".open-next", ".git"].includes(entry.name)) continue;
+                const full = path.join(dir, entry.name);
+                if (entry.isDirectory()) walk(full);
+                else if (/\.(ts|tsx)$/.test(entry.name)) {
+                  const src = fs.readFileSync(full, "utf8");
+                  const re = /from\s+[\x27"](@\/|\.\.?\/)([^\x27"]+)[\x27"]/g;
+                  let m;
+                  while ((m = re.exec(src))) {
+                    const base = m[1] === "@/ " ? path.join("src", m[2]) : m[1] === "@/" ? path.join("src", m[2]) : path.resolve(path.dirname(full), m[1] + m[2]);
+                    const ok = exts.some((e) => fs.existsSync(base + e)) || fs.existsSync(base);
+                    if (!ok) missing.push(`${full} -> ${m[1]}${m[2]}`);
+                  }
+                }
+              }
+            }
+            walk(".");
+            console.log("Missing imports count:", missing.length);
+            if (missing.length) console.log(missing.join("\n"));
+          '
+
+      - name: Upload full error report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sparkflow-typecheck-report
+          path: tsc-errors.txt
