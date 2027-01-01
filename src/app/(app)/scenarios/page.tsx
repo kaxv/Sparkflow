@@ -1,5 +1,7 @@
-import { ScenariosClient } from '@/components/ScenariosClient';
+import { ScenariosListClient } from '@/components/scenarios/ScenariosListClient';
+
+export const dynamic = 'force-dynamic';
 
 export default function ScenariosPage() {
-  return <ScenariosClient />;
+  return <ScenariosListClient />;
 }
