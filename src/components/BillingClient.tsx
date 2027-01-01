@@ -30,6 +30,7 @@ export interface RazorpayClientConfig {
   enabled: boolean;
   mode: string;
   keyId?: string;
+  currency?: string;
   creditPackOps: number;
   creditPackPriceInr: number;
 }
@@ -84,6 +85,7 @@ const DEFAULT_RAZORPAY: RazorpayClientConfig = {
   enabled: false,
   mode: 'test',
   keyId: '',
+  currency: 'INR',
   creditPackOps: 1000,
   creditPackPriceInr: 199,
 };
@@ -112,6 +114,7 @@ function normalizeRazorpay(raw?: Partial<RazorpayClientConfig> | null): Razorpay
     enabled: Boolean(raw?.enabled),
     mode: String(raw?.mode || 'test'),
     keyId: String(raw?.keyId || ''),
+    currency: String(raw?.currency || 'INR'),
     creditPackOps: Number(raw?.creditPackOps ?? 1000) || 1000,
     creditPackPriceInr: Number(raw?.creditPackPriceInr ?? 199) || 199,
   };
@@ -195,6 +198,7 @@ export function BillingClient({
               : prev.enabled,
           mode: typeof cfgData.razorpay_mode === 'string' ? cfgData.razorpay_mode : prev.mode,
           keyId: typeof cfgData.razorpay_key_id === 'string' ? cfgData.razorpay_key_id : prev.keyId,
+          currency: typeof cfgData.currency === 'string' ? cfgData.currency : prev.currency,
           creditPackOps:
             Number(cfgData.credit_pack_ops ?? prev.creditPackOps) || prev.creditPackOps,
           creditPackPriceInr:
@@ -256,7 +260,7 @@ export function BillingClient({
         const checkout = new window.Razorpay({
           key: order.key_id || razorpay.keyId || '',
           amount: order.amount_paise,
-          currency: order.currency || 'INR',
+          currency: order.currency || razorpay.currency || 'INR',
           name: 'Sparkflow',
           description: order.description || 'Sparkflow Credits / Plan',
           order_id: order.order_id,
@@ -288,7 +292,17 @@ export function BillingClient({
         setPayingId(null);
       }
     },
-    [couponCode, cycle, razorpay.keyId, refreshBilling, showToast, userEmail, userId, userName]
+    [
+      couponCode,
+      cycle,
+      razorpay.currency,
+      razorpay.keyId,
+      refreshBilling,
+      showToast,
+      userEmail,
+      userId,
+      userName,
+    ]
   );
 
   function printInvoice(tx: BillingTransaction) {
