@@ -1,5 +1,7 @@
 'use client';
 import { useCallback, useEffect, useState } from 'react';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { getFirebaseDb } from '@/lib/firebase';
 import { BookmarkCheck, Check, Copy, Eye, Mail, Plus, Radio, Settings2, Trash2, Webhook, X } from 'lucide-react';
 import type { ManagedWebhook, WebhookCaptureRecord } from '@/lib/types';
 import { ConfirmModal } from './ConfirmModal';
