@@ -402,9 +402,28 @@ export async function fetchModuleRegistry(): Promise<ModuleDefinition[]> {
   try {
     const db = getFirebaseDb();
     const snap = await getDocs(query(collection(db, 'module_definitions'), limit(200)));
-    return snap.docs
+        return snap.docs
       .filter((d) => d.id !== '_meta' && d.data()?.is_active !== false)
-      .map((d) => ({ id: d.id, ...(d.data() as Omit<ModuleDefinition, 'id'>) }));
+      .map((d) => {
+        const raw = (d.data() || {}) as Partial<ModuleDefinition>;
+        return {
+          ...raw,
+          id: d.id,
+          slug: raw.slug ?? d.id,
+          name: raw.name ?? d.id,
+          description: raw.description ?? '',
+          category: raw.category ?? 'utility',
+          icon: raw.icon ?? 'Box',
+          color: raw.color ?? '#6366f1',
+          endpoint_template: raw.endpoint_template ?? null,
+          http_method: raw.http_method ?? 'POST',
+          config_schema: Array.isArray(raw.config_schema) ? raw.config_schema : [],
+          is_active: raw.is_active !== false,
+          is_system: Boolean(raw.is_system),
+          sort_order: Number(raw.sort_order ?? 0) || 0,
+        } as ModuleDefinition;
+      });
+
   } catch {
     return [];
   }
