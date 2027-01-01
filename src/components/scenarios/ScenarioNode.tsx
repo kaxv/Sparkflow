@@ -7,7 +7,6 @@ import {
   GitBranch,
   Loader2,
   Play,
-  Plus,
   Settings2,
   ShieldAlert,
   Trash2,
@@ -61,7 +60,6 @@ export function ScenarioNode({
   wireTargetHighlight = false,
   onPointerDown,
   onOutputPortPointerDown,
-  onOutputPortClick,
   onInputPortPointerUp,
   onConfigure,
   onRunSingle,
@@ -73,7 +71,11 @@ export function ScenarioNode({
 }: ScenarioNodeProps) {
   const item = findCatalogItem(catalog, node.moduleId);
   const actionDef = getNodeActionDef(catalog, node);
-  const Icon = resolveModuleIcon(item?.icon);
+  // Matches brand icon using icon name, slug, module name, and node label
+  const Icon = resolveModuleIcon(
+    item?.icon,
+    `${item?.slug ?? ''} ${item?.name ?? ''} ${node.label}`
+  );
   const color = item?.color ?? '#6366f1';
   const incomplete = isNodeConfigIncomplete(catalog, node);
   const status = liveStatus ?? runStep?.status;
@@ -213,7 +215,7 @@ export function ScenarioNode({
             </button>
           )}
 
-          {/* Left Circular Input Port */}
+          {/* Left Circular Input Port (for incoming wire) */}
           {node.type !== 'trigger' && (
             <button
               type="button"
@@ -222,7 +224,7 @@ export function ScenarioNode({
               title="Connect incoming wire here"
               onPointerUp={(e) => onInputPortPointerUp(e, node)}
               onPointerDown={(e) => e.stopPropagation()}
-              className={`absolute -left-3 top-1/2 h-5 w-5 -translate-y-1/2 rounded-full border-2 bg-white shadow-sm transition dark:bg-slate-900 ${
+              className={`absolute -left-2 top-1/2 h-4 w-4 -translate-y-1/2 rounded-full border-2 bg-white shadow-sm transition dark:bg-slate-900 ${
                 wireTargetHighlight
                   ? 'scale-125 border-emerald-500 bg-emerald-50 dark:bg-emerald-500/20'
                   : 'border-slate-300 hover:border-indigo-500 hover:scale-110 dark:border-slate-600'
@@ -230,40 +232,26 @@ export function ScenarioNode({
             />
           )}
 
-          {/* Right Circular Output / + Handle */}
+          {/* Right Output Wire Dot (NO + icon attached — drag to connect wire) */}
           {!isRouter && (
-            <button
-              type="button"
+            <div
               data-port-type="output"
               data-node-id={node.id}
-              title="Click to add module or drag to connect"
+              title="Drag to connect wire"
               onPointerDown={(e) => onOutputPortPointerDown(e, node)}
-              onClick={(e) => {
-                e.stopPropagation();
-                onOutputPortClick(node);
-              }}
-              className="absolute -right-3.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border-2 border-indigo-500 bg-white text-indigo-600 shadow-md transition hover:scale-110 hover:bg-indigo-600 hover:text-white dark:bg-slate-900 dark:text-indigo-400 dark:hover:bg-indigo-500 dark:hover:text-white"
-            >
-              <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-            </button>
+              className="absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-white bg-indigo-500 shadow-sm transition hover:scale-125 dark:border-slate-900"
+            />
           )}
 
-          {/* Router Right Anchor Handle */}
+          {/* Router Right Output Wire Dot (NO + icon attached — drag to connect branch) */}
           {isRouter && (
-            <button
-              type="button"
+            <div
               data-port-type="output"
               data-node-id={node.id}
-              title="Click to add branch or drag to connect"
+              title="Drag to connect branch"
               onPointerDown={(e) => onOutputPortPointerDown(e, node)}
-              onClick={(e) => {
-                e.stopPropagation();
-                onAddRouterBranch(node);
-              }}
-              className="absolute -right-3.5 top-1/2 flex h-7 w-7 -translate-y-1/2 items-center justify-center rounded-full border-2 border-emerald-500 bg-white text-emerald-600 shadow-md transition hover:scale-110 hover:bg-emerald-600 hover:text-white dark:bg-slate-900 dark:text-emerald-400 dark:hover:bg-emerald-500 dark:hover:text-white"
-            >
-              <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
-            </button>
+              className="absolute -right-2 top-1/2 h-4 w-4 -translate-y-1/2 cursor-crosshair rounded-full border-2 border-white bg-emerald-500 shadow-sm transition hover:scale-125 dark:border-slate-900"
+            />
           )}
         </div>
 
