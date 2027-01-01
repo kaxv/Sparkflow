@@ -49,7 +49,7 @@ export async function PATCH(
     return NextResponse.json({ error: 'Not found' }, { status: 404 });
   }
 
-  const body = (await req.json().catch(() => ({}))) as {
+  let body: {
     name?: string;
     description?: string;
     is_active?: boolean;
@@ -57,14 +57,21 @@ export async function PATCH(
     clear_caught_data?: boolean;
     steps?: WorkflowStep[];
     alert_config?: WorkflowAlertConfig;
-  };
+  } = {};
+  try {
+    body = (await req.json()) as typeof body;
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body.' }, { status: 400 });
+  }
 
   await ensureSeedData();
   const modules = await fsQuery<ModuleDefinition>('module_definitions');
   const now = new Date().toISOString();
+  const existingRec = existing as unknown as Record<string, unknown>;
   const updates: Record<string, unknown> = { updated_at: now };
 
-  // Detect New Data (is_listening_test: true) ya Clear dabate hi old data wipe hoga
+  // Detect New Data / Wait for New Data click (is_listening_test: true) ya explicit Clear
+  // par turant purana caught webhook data delete ho jayega (bina UI change ke).
   const shouldClearOldData = body.is_listening_test === true || body.clear_caught_data === true;
 
   if (typeof body.name === 'string' && body.name.trim()) updates.name = body.name.trim();
@@ -82,7 +89,8 @@ export async function PATCH(
     updates.last_capture_mode = null;
     updates.captured_count = 0;
     updates.recent_webhook_payloads = [];
-    updates.last_step_outputs = null;
+    // Empty object {} bhejte hain taaki onSnapshot listener UI ke in-memory stepOutputs ko turant reset kare
+    updates.last_step_outputs = {};
   }
   if (Array.isArray(body.steps)) {
     const encSteps = await encryptWorkflowSteps(
@@ -103,22 +111,24 @@ export async function PATCH(
 
   const updated = await fsUpdateDoc<Workflow>(`workflows/${id}`, updates);
 
-  // Sync test listener doc: Detect New Data par old data turant delete hoga
-  if (typeof body.is_listening_test === 'boolean' || shouldClearOldData) {
+  // Sync workflow_test_listeners/{id} immediately so real-time UI drops old webhook data right away
+  if (typeof body.is_listening_test === 'boolean' || body.clear_caught_data === true) {
     await fsSetDoc(`workflow_test_listeners/${id}`, {
       user_id: user.userId,
       is_listening_test:
         typeof body.is_listening_test === 'boolean'
           ? body.is_listening_test
           : Boolean(existing.is_listening_test),
-      last_test_payload: shouldClearOldData ? null : existing.last_test_payload ?? null,
-      last_test_received_at: shouldClearOldData ? null : existing.last_test_received_at ?? null,
-      last_capture_mode: shouldClearOldData ? null : existing.last_capture_mode ?? null,
-      captured_count: shouldClearOldData ? 0 : Number(existing.captured_count || 0),
+      last_test_payload: shouldClearOldData ? null : (existing.last_test_payload ?? null),
+      last_test_received_at: shouldClearOldData ? null : (existing.last_test_received_at ?? null),
+      last_capture_mode: shouldClearOldData ? null : (existingRec.last_capture_mode ?? null),
+      captured_count: shouldClearOldData ? 0 : Number(existingRec.captured_count || 0),
       recent_webhook_payloads: shouldClearOldData
         ? []
-        : existing.recent_webhook_payloads ?? [],
-      last_step_outputs: shouldClearOldData ? null : existing.last_step_outputs ?? null,
+        : (Array.isArray(existingRec.recent_webhook_payloads)
+            ? existingRec.recent_webhook_payloads
+            : []),
+      last_step_outputs: shouldClearOldData ? {} : (existing.last_step_outputs ?? {}),
       updated_at: now,
     });
   }
