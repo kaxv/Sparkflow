@@ -331,6 +331,8 @@ export interface ModuleDefinition {
   created_by?: string | null;
   created_at?: string;
   updated_at?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export type ConditionOperator =
@@ -360,7 +362,12 @@ export interface RouterBranch {
   mode: 'all' | 'any' | 'always' | 'fallback';
   conditions: BranchCondition[];
   steps: WorkflowStep[];
+  placeholder_pos?: { x: number; y: number };
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
+
+export type WorkflowErrorStrategy = 'stop' | 'retry' | 'ignore' | 'resume' | string;
 
 export interface WorkflowStep {
   id: string;
@@ -370,6 +377,15 @@ export interface WorkflowStep {
   disabled?: boolean;
   branches?: RouterBranch[];
   children?: WorkflowStep[];
+  // Legacy / canvas / error-handling fields used by workflow-secrets.ts, router-helpers.ts & execution-engine.ts
+  position?: { x: number; y: number };
+  note?: string;
+  retry_count?: number;
+  continue_on_error?: boolean;
+  error_strategy?: WorkflowErrorStrategy;
+  connection_id?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export type AlertChannel = 'none' | 'telegram' | 'email' | 'both';
@@ -383,6 +399,8 @@ export interface WorkflowAlertConfig {
   telegram_chat_id?: string;
   telegram_thread_id?: string;
   email_to?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export interface UserAlertSettings {
@@ -398,6 +416,8 @@ export interface UserAlertSettings {
   email_api_key?: string;
   email_from?: string;
   email_to?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export type WebhookCaptureMode = 'live' | 'test_listen' | 'paused' | 'manual_test' | 'cloned';
@@ -456,6 +476,8 @@ export interface ExecutionLog {
   duration_ms: number | null;
   metadata?: Record<string, unknown>;
   created_at: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export interface Profile {
@@ -542,8 +564,11 @@ export interface StepTraceEntry {
   branch_label?: string;
   status: 'success' | 'failed' | 'skipped';
   duration_ms: number;
+  input?: Record<string, unknown>;
   output?: Record<string, unknown>;
   error?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export interface BillingPlan {
@@ -575,16 +600,4 @@ export interface ManagedWebhook {
   updated_at?: string;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
-}
-
-export interface Profile {
-  id: string;
-  email: string;
-  full_name: string | null;
-  role: 'user' | 'admin';
-  max_workflows: number | null;
-  is_blocked?: boolean;
-  account_status?: 'active' | 'suspended' | 'banned' | 'pending' | string;
-  alert_settings?: UserAlertSettings;
-  created_at: string;
 }
