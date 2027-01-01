@@ -260,12 +260,24 @@ pushToast('success', 'Data Saved & Pinned!', `${hookLabel} sample payload locked
                   <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-2 font-mono text-[10px] text-emerald-300">{JSON.stringify(queueTarget.saved_payload, null, 2)}</pre>
                 </div>
               )}
-              {(queueTarget.queue ?? []).length === 0 ? (
-                <p className="py-10 text-center text-slate-400">No payloads received yet. Send a POST request to see it appear live here.</p>
-              ) : queueTarget.queue.map((q) => (
-                <div key={q.id} className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
-                  <div className="mb-1 flex items-center justify-between text-[10px]"><span className="font-bold">{q.method} · {q.mode}</span><span className="text-slate-400">{new Date(q.received_at).toLocaleString()}</span></div>
-                  <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-2 font-mono text-[10px] text-sky-300">{JSON.stringify(q.payload, null, 2)}</pre>
+             {(queueTarget.queue ?? []).length === 0 ? (
+  <p className="py-10 text-center text-slate-400">
+    No payloads received yet. Send a POST request to see it appear live here.
+  </p>
+) : (
+  (queueTarget.queue ?? []).map((q: WebhookCaptureRecord) => (
+    <div key={q.id} className="rounded-2xl border border-slate-200 p-3 dark:border-slate-800">
+      <div className="mb-1 flex items-center justify-between text-[10px]">
+        <span className="font-bold">{q.method} · {q.mode}</span>
+        <span className="text-slate-400">{new Date(q.received_at).toLocaleString()}</span>
+      </div>
+      <pre className="max-h-40 overflow-auto rounded-lg bg-slate-950 p-2 font-mono text-[10px] text-sky-300">
+        {JSON.stringify(q.payload, null, 2)}
+      </pre>
+    </div>
+  ))
+)}
+
                 </div>
               ))}
             </div>
