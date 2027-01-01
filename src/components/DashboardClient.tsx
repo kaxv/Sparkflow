@@ -64,9 +64,24 @@ const quota = {
         unsubs.push(
           onSnapshot(logsQ, (snap) => {
             if (!active) return;
-            const rows: ExecutionLog[] = [];
-            snap.forEach((d) => rows.push({ ...(d.data() as Omit<ExecutionLog, 'id'>), id: d.id }));
-            rows.sort((a, b) => new Date(b.created_at || 0).getTime() - new Date(a.created_at || 0).getTime());
+           const rows: ExecutionLog[] = [];
+snap.forEach((d) => {
+  const raw = (d.data() || {}) as Partial<ExecutionLog>;
+  rows.push({
+    ...raw,
+    id: d.id,
+    workflow_id: raw.workflow_id ?? null,
+    user_id: raw.user_id ?? '',
+    workflow_name: raw.workflow_name ?? 'Unknown Workflow',
+    status: raw.status ?? 'failed',
+    file_size_bytes: Number(raw.file_size_bytes ?? 0) || 0,
+    error_message: raw.error_message ?? null,
+    fb_video_id: raw.fb_video_id ?? null,
+    duration_ms: raw.duration_ms ?? null,
+    created_at: raw.created_at ?? new Date(0).toISOString(),
+  });
+});
+
             setLogs(rows.slice(0, 50));
             void refreshRealtime();
           }, () => {})
