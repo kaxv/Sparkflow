@@ -465,6 +465,7 @@ export interface Profile {
   role: 'user' | 'admin';
   max_workflows: number | null;
   bonus_operations?: number;
+  email_verified?: boolean;
   plan?: string;
   plan_slug?: string;
   admin_notes?: string;
