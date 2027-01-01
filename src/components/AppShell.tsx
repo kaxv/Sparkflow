@@ -584,7 +584,13 @@ export function AppShell({
   return (
     <WorkspaceProvider
       isAdmin={profile.role === 'admin'}
-      initialWorkspaceRole={profile.workspace_role || (profile.role === 'admin' ? 'owner' : 'owner')}
+            initialWorkspaceRole={
+        (profile.workspace_role || (profile.role === 'admin' ? 'owner' : 'owner')) as
+          | 'owner'
+          | 'admin'
+          | 'editor'
+          | 'viewer'
+      }
       userEmail={profile.email}
       userName={profile.full_name || profile.email}
     >
