@@ -296,9 +296,7 @@ pushToast('success', 'Data Saved & Pinned!', `${hookLabel} sample payload locked
 )}
             </div>
           </div>
-        </div>
-      )}
-
+               </div>
       )}
 
       {deleteTarget && (
