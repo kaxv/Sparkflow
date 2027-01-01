@@ -469,7 +469,7 @@ export interface ExecutionLog {
   workflow_id: string | null;
   user_id: string;
   workflow_name: string;
-  status: 'success' | 'failed' | 'skipped';
+  status: 'success' | 'failed' | 'skipped' | 'running' | 'warning' | string;
   file_size_bytes: number;
   error_message: string | null;
   fb_video_id: string | null;
