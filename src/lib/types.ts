@@ -429,6 +429,7 @@ export interface Workflow {
   recent_webhook_payloads?: WebhookCaptureRecord[];
   last_step_outputs?: Record<string, Record<string, unknown>> | null;
   steps: WorkflowStep[];
+  unlinked_steps?: WorkflowStep[];
   alert_config?: WorkflowAlertConfig;
   total_runs: number;
   success_runs: number;
@@ -439,6 +440,8 @@ export interface Workflow {
   paused_reason?: string | null;
   created_at: string;
   updated_at: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
 }
 
 export interface ExecutionLog {
