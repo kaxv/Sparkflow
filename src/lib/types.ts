@@ -554,3 +554,15 @@ export interface BillingTransaction {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   [key: string]: any;
 }
+
+export interface ManagedWebhook {
+  id: string;
+  user_id?: string;
+  name?: string;
+  webhook_id?: string;
+  is_active?: boolean;
+  created_at?: string;
+  updated_at?: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  [key: string]: any;
+}
