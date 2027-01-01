@@ -144,7 +144,7 @@ export function ScenarioNode({
         </button>
       </div>
 
-      {/* Main Rounded-Square Module Card */}
+      {/* Main Module Card */}
       <div
         role="button"
         tabIndex={0}
@@ -207,12 +207,12 @@ export function ScenarioNode({
           </button>
         )}
 
-        {/* App Icon Badge */}
+        {/* Circular App Icon Badge */}
         <div
           style={{ backgroundColor: color }}
-          className="mb-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-sm ring-1 ring-black/5"
+          className="mb-2 flex h-12 w-12 shrink-0 aspect-square items-center justify-center rounded-full overflow-hidden text-white shadow-sm ring-2 ring-white dark:ring-slate-900"
         >
-          <Icon className="h-5 w-5" />
+          <Icon className="h-6 w-6" />
         </div>
 
         {/* Concise Label & Subtitle */}
@@ -282,7 +282,7 @@ export function ScenarioNode({
         </button>
       )}
 
-      {/* Router Right Anchor Handle (for manual branch drag if desired) */}
+      {/* Router Right Anchor Handle */}
       {isRouter && (
         <button
           type="button"
