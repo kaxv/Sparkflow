@@ -122,13 +122,14 @@ export function HistoryClient({ initialLogs }: { initialLogs: ExecutionLog[] }) 
           : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
   }`}
 >
+  {String(log.status) === 'success' ? (
+    <CheckCircle2 className="h-3 w-3" />
+  ) : (
+    <XCircle className="h-3 w-3" />
+  )}
+  {log.status}
+</span>
 
-        : 'bg-amber-500/15 text-amber-600 dark:text-amber-300'
-}`}
-
-                    {log.status}
-                  </span>
-                </td>
                 <td className="px-4 py-3 font-mono text-[11px]">{log.duration_ms ? `${log.duration_ms} ms` : '—'}</td>
                 <td className="px-4 py-3 font-mono text-[11px]">{Number(log.metadata?.steps_run || 1)}</td>
                 <td className="px-4 py-3 text-[11px]">{formatBytes(log.file_size_bytes)}</td>
