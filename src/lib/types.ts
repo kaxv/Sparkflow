@@ -257,7 +257,7 @@ export interface ScenarioBlueprint {
 }
 
 // ============================================================================
-// Existing Sparkflow Repo Compatibility Types (kept intact so nothing breaks)
+// Existing Sparkflow v4.0+ Compatibility Types
 // ============================================================================
 
 export type FieldType =
@@ -279,6 +279,7 @@ export type ModuleCategory =
   | 'flow'
   | 'telegram'
   | 'social'
+  | 'video'
   | 'email'
   | 'ai'
   | 'utility';
@@ -314,6 +315,10 @@ export interface ModuleDefinition {
   id: string;
   slug: string;
   name: string;
+  app_key?: string;
+  app_name?: string;
+  app_color?: string;
+  app_icon?: string;
   description: string;
   category: ModuleCategory;
   icon: string;
@@ -372,6 +377,7 @@ export interface WorkflowStep {
 }
 
 export type AlertChannel = 'none' | 'telegram' | 'email' | 'both';
+export type EmailProviderType = 'none' | 'gmail' | 'gmail_relay' | 'resend' | 'brevo' | 'system';
 
 export interface WorkflowAlertConfig {
   auto_pause_on_failure: boolean;
@@ -385,10 +391,29 @@ export interface WorkflowAlertConfig {
 
 export interface UserAlertSettings {
   default_channel: AlertChannel;
+  auto_pause_default?: boolean;
   telegram_bot_token?: string;
   telegram_chat_id?: string;
   telegram_thread_id?: string;
+  email_provider?: EmailProviderType;
+  gmail_user?: string;
+  gmail_app_password?: string;
+  gmail_relay_url?: string;
+  email_api_key?: string;
+  email_from?: string;
   email_to?: string;
+}
+
+export type WebhookCaptureMode = 'live' | 'test_listen' | 'paused' | 'manual_test' | 'cloned';
+
+export interface WebhookCaptureRecord {
+  id: string;
+  received_at: string;
+  method: string;
+  mode: WebhookCaptureMode;
+  webhook_type: string;
+  keys: string[];
+  payload: Record<string, unknown>;
 }
 
 export interface Workflow {
@@ -403,6 +428,9 @@ export interface Workflow {
   is_listening_test: boolean;
   last_test_payload: Record<string, unknown> | null;
   last_test_received_at: string | null;
+  last_capture_mode?: WebhookCaptureMode | null;
+  captured_count?: number;
+  recent_webhook_payloads?: WebhookCaptureRecord[];
   last_step_outputs?: Record<string, Record<string, unknown>> | null;
   steps: WorkflowStep[];
   alert_config?: WorkflowAlertConfig;
@@ -437,21 +465,60 @@ export interface Profile {
   full_name: string | null;
   role: 'user' | 'admin';
   max_workflows: number | null;
+  is_blocked?: boolean;
   alert_settings?: UserAlertSettings;
   created_at: string;
 }
 
 export interface SystemSettings {
   site_name: string;
+  site_tagline?: string;
+  favicon_url?: string;
+  logo_url?: string;
+  accent_color?: 'indigo' | 'violet' | 'emerald' | 'sky' | 'amber' | 'rose';
+  default_theme?: 'dark' | 'light';
+  support_email?: string;
+  footer_text?: string;
+  maintenance_mode?: boolean;
+  global_cron_paused?: boolean;
+  active_incident?: boolean;
+  active_incident_note?: string;
   allow_public_signups: boolean;
+  max_registered_users?: number | null;
+  invite_code_required?: boolean;
+  invite_code?: string;
+  allowed_email_domains?: string;
   max_file_size_mb: number;
   default_workflow_limit: number | null;
-  email_provider?: 'none' | 'resend' | 'brevo';
+  default_auto_pause_on_failure?: boolean;
+  email_provider?: 'none' | 'gmail' | 'gmail_relay' | 'resend' | 'brevo';
+  gmail_user?: string;
+  gmail_app_password?: string;
+  gmail_relay_url?: string;
   email_api_key?: string;
   email_from?: string;
+  razorpay_enabled?: boolean;
+  razorpay_key_id?: string;
   seeded_modules_v1?: boolean;
   seeded_modules_v3?: boolean;
+  seeded_modules_v4?: boolean;
+  seeded_webhook_json_v1?: boolean;
   updated_at?: string;
+}
+
+export interface PublicAppConfig {
+  site_name: string;
+  site_tagline: string;
+  favicon_url: string;
+  logo_url: string;
+  accent_color: string;
+  default_theme: 'dark' | 'light';
+  support_email: string;
+  footer_text: string;
+  maintenance_mode: boolean;
+  allow_public_signups: boolean;
+  signup_limit_reached: boolean;
+  invite_code_required: boolean;
 }
 
 export interface StepTraceEntry {
