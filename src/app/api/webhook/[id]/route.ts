@@ -84,8 +84,15 @@ async function persistCaughtWebhook(params: {
 }) {
   const { workflow, payload, method, mode, now, clearListening, stepOutputs } = params;
   const wfRec = workflow as unknown as Record<string, unknown>;
-  const recent = buildSafeRecentList(wfRec.recent_webhook_payloads, payload, method, mode, now);
-  const nextCount = Number(wfRec.captured_count || 0) + 1;
+  // Test listen capture me fresh slate se start hoga (purani history/count replace)
+  const recent = buildSafeRecentList(
+    clearListening ? [] : wfRec.recent_webhook_payloads,
+    payload,
+    method,
+    mode,
+    now
+  );
+  const nextCount = clearListening ? 1 : Number(wfRec.captured_count || 0) + 1;
   const storedPayload = (trimForStorage(payload, 4000, 5) ?? {}) as Record<string, unknown>;
 
   const wfPatch: Record<string, unknown> = {
@@ -262,7 +269,7 @@ async function handleWebhook(
 
   const now = new Date().toISOString();
 
-  // 1) One-shot Test Data Capture Mode ("Wait for New Data")
+  // 1) One-shot Test Data Capture Mode ("Detect New Data" in builder)
   if (workflow.is_listening_test) {
     const saved = await persistCaughtWebhook({
       workflow,
@@ -271,6 +278,7 @@ async function handleWebhook(
       mode: 'test_listen',
       now,
       clearListening: true,
+      stepOutputs: null,
     });
 
     return NextResponse.json({
