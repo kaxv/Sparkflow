@@ -464,10 +464,17 @@ export interface Profile {
   full_name: string | null;
   role: 'user' | 'admin';
   max_workflows: number | null;
+  bonus_operations?: number;
+  plan?: string;
+  plan_slug?: string;
+  admin_notes?: string;
+  force_logout_at?: string;
   is_blocked?: boolean;
+  account_status?: 'active' | 'suspended' | 'banned' | 'pending' | string;
   alert_settings?: UserAlertSettings;
   created_at: string;
 }
+
 
 export interface SystemSettings {
   site_name: string;
