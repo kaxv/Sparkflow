@@ -22,9 +22,10 @@ service cloud.firestore {
       allow read, write: if false;
     }
 
-    // Module Registry (server-only)
+    // Module Registry (signed-in users can read for visual builder)
     match /module_definitions/{slug} {
-      allow read, write: if false;
+      allow read: if isSignedIn();
+      allow write: if false;
     }
 
     // Vault Credentials (server-only)
@@ -38,9 +39,51 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Workflows / Scenarios (server-only)
+    // Workflows / Scenarios (legacy server-only)
     match /workflows/{workflowId} {
       allow read, write: if false;
+    }
+
+    // Scenarios (owner or admin)
+    match /scenarios/{scenarioId} {
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        request.resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Scenario Folders (owner or admin)
+    match /scenario_folders/{folderId} {
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        request.resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
+    }
+
+    // Scenario Run History (owner or admin)
+    match /scenario_runs/{runId} {
+      allow read, update, delete: if isSignedIn() && (
+        resource.data.userId == request.auth.uid ||
+        resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
+      allow create: if isSignedIn() && (
+        request.resource.data.userId == request.auth.uid ||
+        request.resource.data.user_id == request.auth.uid ||
+        isAdmin()
+      );
     }
 
     // Workflow Deduplication (server-only)
@@ -123,47 +166,42 @@ service cloud.firestore {
       allow write: if false;
     }
 
-    // Default deny for everything else
-    match /{document=**} {
-      allow read, write: if false;
-    }
-
     // Real-time User Vault Keys (owner or admin can read)
     match /vault_keys/{keyId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time User Data Stores (owner or admin can read)
     match /data_stores/{storeId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time User Data Structures (owner or admin can read)
     match /data_structures/{structId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time User Devices / Agents (owner or admin can read)
     match /devices/{deviceId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time Incomplete Executions (owner or admin can read)
     match /incomplete_executions/{itemId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time User Audit / Activity Logs (owner or admin can read)
     match /user_audit_logs/{logId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
     }
-    
+
     match /team_members/{memberId} {
       allow read: if isSignedIn() && (resource.data.owner_id == request.auth.uid || isAdmin());
       allow write: if false;
@@ -178,11 +216,16 @@ service cloud.firestore {
       allow read: if isSignedIn() && (request.auth.uid == ownerId || isAdmin());
       allow write: if false;
     }
-    
+
     // Real-time User API Tokens (owner or admin can read)
     match /api_tokens/{tokenId} {
       allow read: if isSignedIn() && (resource.data.user_id == request.auth.uid || isAdmin());
       allow write: if false;
+    }
+
+    // Default deny for everything else
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }
