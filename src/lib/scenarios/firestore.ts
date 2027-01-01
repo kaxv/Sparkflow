@@ -1,33 +1,30 @@
 'use client';
+// src/lib/scenarios/firestore.ts
+import {  addDoc,  collection,  deleteDoc,  doc,  getDoc,  getDocs,  limit, onSnapshot,  orderBy,  query,  setDoc,  updateDoc,  where,  writeBatch,  type Unsubscribe,} from 'firebase/firestore';
+import { getFirebaseAuth, getFirebaseDb } from '@/lib/firebase';
+import type { ModuleDefinition,  SavedConnection,  Scenario,  ScenarioFolder, ScenarioRunResult,  ScenarioSchedule,  ScenarioSettings,  WebhookCaptureState,} from '@/lib/types';
+import type { Scenario } from '@/lib/types';
 
-import {
-  addDoc,
-  collection,
-  deleteDoc,
-  doc,
-  getDoc,
-  getDocs,
-  limit,
-  onSnapshot,
-  orderBy,
-  query,
-  setDoc,
-  updateDoc,
-  where,
-  writeBatch,
-  type Unsubscribe,
-} from 'firebase/firestore';
-import { getFirebaseAuth, getFirebaseDb } from '@/lib/firebase/client';
-import type {
-  ModuleDefinition,
-  SavedConnection,
-  Scenario,
-  ScenarioFolder,
-  ScenarioRunResult,
-  ScenarioSchedule,
-  ScenarioSettings,
-  WebhookCaptureState,
-} from '@/lib/types';
+export async function listUserScenarios(uid: string): Promise<Scenario[]> {
+  const db = getFirebaseDb();
+  const col = collection(db, 'scenarios');
+
+  // Query both userId and user_id to catch legacy & new documents
+  const [snapCamel, snapSnake] = await Promise.all([
+    getDocs(query(col, where('userId', '==', uid))),
+    getDocs(query(col, where('user_id', '==', uid))),
+  ]);
+
+  const map = new Map<string, Scenario>();
+  for (const d of [...snapCamel.docs, ...snapSnake.docs]) {
+    map.set(d.id, { id: d.id, ...d.data() } as Scenario);
+  }
+
+  return Array.from(map.values()).sort(
+    (a, b) => Number(b.updatedAt ?? 0) - Number(a.updatedAt ?? 0)
+  );
+}
+
 
 export const DEFAULT_SCENARIO_SETTINGS: ScenarioSettings = {
   autoPauseAfterErrors: 3,
