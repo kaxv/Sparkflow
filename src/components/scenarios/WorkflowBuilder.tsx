@@ -30,6 +30,7 @@ import {
   Settings,
   StickyNote,
   Undo2,
+  Unlink,
   Upload,
   X,
   ZoomIn,
@@ -208,6 +209,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
   const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
   const [draggingNodeIds, setDraggingNodeIds] = useState<string[]>([]);
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
+  const [wireMenuEdgeId, setWireMenuEdgeId] = useState<string | null>(null);
   const [guides, setGuides] = useState<AlignmentGuide[]>([]);
   const [marquee, setMarquee] = useState<MarqueeBox | null>(null);
   const [wirePreview, setWirePreview] = useState<WirePreview | null>(null);
@@ -247,7 +249,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
   const rafRef = useRef<number | null>(null);
   const creatingDocPromiseRef = useRef<Promise<string> | null>(null);
 
-  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const activePointersRef = useRef>(new Map());
   const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
 
   const dragNodeRef = useRef<{
@@ -822,6 +824,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
         groupIds = [node.id];
       }
       setSelectedEdgeId(null);
+      setWireMenuEdgeId(null);
 
       const initialPositions = new Map<string, { x: number; y: number }>();
       for (const n of nodesRef.current) {
@@ -940,6 +943,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
       if (!onBackground) return;
 
       setSelectedEdgeId(null);
+      setWireMenuEdgeId(null);
       setBlueprintMenuOpen(false);
       setNotesOpen(false);
       setScheduleOpen(false);
@@ -1295,6 +1299,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
         setPickerCtx(null);
         setSelectedNodeIds([]);
         setSelectedEdgeId(null);
+        setWireMenuEdgeId(null);
         setNotesOpen(false);
         setScheduleOpen(false);
         setBlueprintMenuOpen(false);
@@ -1908,7 +1913,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
             )}
           </svg>
 
-          {/* Midpoint Connector Controls (Filter Badge + Insert Module Button) */}
+          {/* Midpoint Connector Controls (Filter Badge + Always-Visible + Popup: Add Module / Unlink) */}
           {edges.map((edge) => {
             const src = nodes.find((n) => n.id === edge.sourceNodeId);
             const tgt = nodes.find((n) => n.id === edge.targetNodeId);
@@ -1920,8 +1925,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
               tgt.position.y + NODE_HEIGHT / 2
             );
             const hasFilter = Boolean(edge.filter?.rules?.length);
-            const showControls =
-              hoveredEdgeId === edge.id || selectedEdgeId === edge.id || hasFilter || Boolean(edge.label);
+            const isMenuOpen = wireMenuEdgeId === edge.id;
 
             return (
               <div
@@ -1934,51 +1938,92 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
                   top: midY,
                   transform: 'translate(-50%, -50%)',
                 }}
-                className={`z-10 flex items-center gap-1 transition-opacity ${
-                  showControls ? 'opacity-100' : 'opacity-0 hover:opacity-100'
-                }`}
+                className="z-20 flex flex-col items-center"
               >
-                <button
-                  type="button"
-                  title={hasFilter ? 'Edit filter rule' : 'Add filter rule'}
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setFilterEdgeId(edge.id);
-                  }}
-                  className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold shadow-sm transition ${
-                    hasFilter
-                      ? 'border-violet-500 bg-violet-600 text-white'
-                      : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-500 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
-                  }`}
-                >
-                  <Filter className="h-2.5 w-2.5" />
-                  {(edge.filter?.label || edge.label) && (
-                    <span className="max-w-[84px] truncate">
-                      {edge.filter?.label || edge.label}
-                    </span>
+                <div className="flex items-center gap-1">
+                  {/* Filter badge (visible when filter set or hovered) */}
+                  {(hasFilter || Boolean(edge.label) || hoveredEdgeId === edge.id || selectedEdgeId === edge.id) && (
+                    <button
+                      type="button"
+                      title={hasFilter ? 'Edit filter rule' : 'Add filter rule'}
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFilterEdgeId(edge.id);
+                        setWireMenuEdgeId(null);
+                      }}
+                      className={`inline-flex items-center gap-1 rounded-full border px-2 py-1 text-[10px] font-bold shadow-sm transition ${
+                        hasFilter
+                          ? 'border-violet-500 bg-violet-600 text-white'
+                          : 'border-slate-200 bg-white text-slate-600 hover:border-indigo-500 hover:text-indigo-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-300'
+                      }`}
+                    >
+                      <Filter className="h-2.5 w-2.5" />
+                      {(edge.filter?.label || edge.label) && (
+                        <span className="max-w-[84px] truncate">
+                          {edge.filter?.label || edge.label}
+                        </span>
+                      )}
+                    </button>
                   )}
-                </button>
-                <button
-                  type="button"
-                  title="Insert module between nodes"
-                  onPointerDown={(e) => e.stopPropagation()}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setPickerCtx({
-                      kind: 'insert_between',
-                      edgeId: edge.id,
-                      sourceNodeId: edge.sourceNodeId,
-                      targetNodeId: edge.targetNodeId,
-                      sourceBranchId: edge.sourceBranchId,
-                      midX,
-                      midY,
-                    });
-                  }}
-                  className="flex h-5 w-5 items-center justify-center rounded-full border border-indigo-400 bg-white text-indigo-600 shadow-sm transition hover:scale-110 hover:bg-indigo-600 hover:text-white dark:bg-slate-900 dark:text-indigo-400"
-                >
-                  <Plus className="h-3 w-3 stroke-[2.5]" />
-                </button>
+
+                  {/* Always-visible + button on wire */}
+                  <button
+                    type="button"
+                    title="Add module or unlink"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setWireMenuEdgeId(isMenuOpen ? null : edge.id);
+                    }}
+                    className="flex h-6 w-6 items-center justify-center rounded-full border-2 border-white bg-indigo-600 text-white shadow-md transition hover:scale-110 hover:bg-indigo-700 dark:border-slate-900"
+                  >
+                    <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+                  </button>
+                </div>
+
+                {/* Small Popup: Add Module / Unlink */}
+                {isMenuOpen && (
+                  <div
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className="absolute top-8 z-50 w-36 rounded-xl border border-slate-200 bg-white p-1 shadow-xl dark:border-slate-700 dark:bg-slate-900"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWireMenuEdgeId(null);
+                        setPickerCtx({
+                          kind: 'insert_between',
+                          edgeId: edge.id,
+                          sourceNodeId: edge.sourceNodeId,
+                          targetNodeId: edge.targetNodeId,
+                          sourceBranchId: edge.sourceBranchId,
+                          midX,
+                          midY,
+                        });
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-slate-700 hover:bg-indigo-50 hover:text-indigo-600 dark:text-slate-200 dark:hover:bg-indigo-500/15 dark:hover:text-indigo-300"
+                    >
+                      <Plus className="h-3.5 w-3.5" /> Add module
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setWireMenuEdgeId(null);
+                        commitGraph(
+                          nodesRef.current,
+                          edgesRef.current.filter((ed) => ed.id !== edge.id)
+                        );
+                        setSelectedEdgeId(null);
+                        pushToast('info', 'Wire unlinked');
+                      }}
+                      className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-semibold text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15"
+                    >
+                      <Unlink className="h-3.5 w-3.5" /> Unlink
+                    </button>
+                  </div>
+                )}
               </div>
             );
           })}
