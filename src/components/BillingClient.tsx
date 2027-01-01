@@ -60,16 +60,6 @@ interface RazorpayOrderResponse {
   description?: string;
 }
 
-interface RazorpayCheckoutInstance {
-  open: () => void;
-}
-
-declare global {
-  interface Window {
-    Razorpay?: new (options: Record<string, unknown>) => RazorpayCheckoutInstance;
-  }
-}
-
 const DEFAULT_QUOTA: BillingQuotaSummary = {
   planId: null,
   planName: 'Free Tier',
@@ -120,10 +110,21 @@ function normalizeRazorpay(raw?: Partial<RazorpayClientConfig> | null): Razorpay
   };
 }
 
+function getRazorpayConstructor():
+  | (new (options: Record<string, unknown>) => { open: () => void })
+  | undefined {
+  if (typeof window === 'undefined') return undefined;
+  return (
+    window as unknown as {
+      Razorpay?: new (options: Record<string, unknown>) => { open: () => void };
+    }
+  ).Razorpay;
+}
+
 function loadRazorpayScript(): Promise<boolean> {
   return new Promise((resolve) => {
     if (typeof window === 'undefined') return resolve(false);
-    if (window.Razorpay) return resolve(true);
+    if (getRazorpayConstructor()) return resolve(true);
     const existing = document.querySelector<HTMLScriptElement>(
       'script[src="https://checkout.razorpay.com/v1/checkout.js"]'
     );
@@ -252,12 +253,13 @@ export function BillingClient({
         }
 
         const loaded = await loadRazorpayScript();
-        if (!loaded || !window.Razorpay) {
+        const RazorpayCtor = getRazorpayConstructor();
+        if (!loaded || !RazorpayCtor) {
           showToast('err', 'Razorpay checkout script failed to load.');
           return;
         }
 
-        const checkout = new window.Razorpay({
+        const checkout = new RazorpayCtor({
           key: order.key_id || razorpay.keyId || '',
           amount: order.amount_paise,
           currency: order.currency || razorpay.currency || 'INR',
