@@ -276,15 +276,16 @@ export function BillingClient({
     }
   }
 
-  function printInvoice(tx: BillingTransaction) {
-    const tax = Math.round((tx.base_amount_inr * tx.tax_pct) / 100);
-      function printInvoice(tx: BillingTransaction) {
+    function printInvoice(tx: BillingTransaction) {
     const tax = Math.round((Number(tx.base_amount_inr || 0) * Number(tx.tax_pct || 0)) / 100);
     const statusText = String(tx.status || 'paid').toUpperCase();
     const html = `<html><head><title>${tx.id}</title><style>body{font-family:sans-serif;padding:40px}table{width:100%;border-collapse:collapse;margin-top:20px}th,td{border:1px solid #ccc;padding:10px;text-align:left}</style></head><body><h1>Sparkflow Tax Invoice</h1><p><b>Order ID:</b> ${tx.id} | <b>Customer:</b> ${tx.user_name} (${tx.user_email}) | <b>Status:</b> ${statusText}</p><table><tr><th>Description</th><th>Credits</th><th>Base</th><th>Discount</th><th>Total Paid</th></tr><tr><td>${tx.plan_or_addon}</td><td>+${Number(tx.credits_to_grant || 0).toLocaleString('en-IN')}</td><td>₹${tx.base_amount_inr}</td><td>₹${tx.discount_inr || 0}</td><td><b>₹${tx.amount_inr}</b> (GST ~₹${tax})</td></tr></table><script>window.print()</script></body></html>`;
     const win = window.open('', '_blank');
     if (win) {
       win.document.write(html);
+      win.document.close();
+    } else {
+      showToast('err', 'Popup blocked — allow popups to print PDF.');
     }
   }
 
