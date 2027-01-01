@@ -73,9 +73,9 @@ export function ScenarioNode({
   const actionDef = getNodeActionDef(catalog, node);
   // Matches brand icon using icon name, slug, module name, and node label
   const Icon = resolveModuleIcon(
-    item?.icon,
-    `${item?.slug ?? ''} ${item?.name ?? ''} ${node.label}`
-  );
+  `${item?.icon ?? ''} ${item?.slug ?? ''} ${item?.name ?? ''} ${node.label}`
+);
+
   const color = item?.color ?? '#6366f1';
   const incomplete = isNodeConfigIncomplete(catalog, node);
   const status = liveStatus ?? runStep?.status;
