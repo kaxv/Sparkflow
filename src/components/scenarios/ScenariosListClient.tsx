@@ -204,12 +204,6 @@ export function ScenariosListClient() {
       }
     );
 
-    return () => {
-      unsubScenarios();
-      unsubFolders();
-    };
-  }, []);
-
   // Close row menus on outside click
   useEffect(() => {
     if (!openMenuId) return;
