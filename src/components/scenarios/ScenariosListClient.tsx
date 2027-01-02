@@ -2,6 +2,9 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { onAuthStateChanged } from 'firebase/auth';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { getFirebaseAuth, getFirebaseDb } from '@/lib/firebase/client';
 import {
   useEffect,
   useMemo,
@@ -127,29 +130,74 @@ export function ScenariosListClient() {
   const [savingFolder, setSavingFolder] = useState(false);
 
   const [moveTargetIds, setMoveTargetIds] = useState<string[] | null>(null);
-  const [moveFolderId, setMoveFolderId] = useState<string>('uncategorised');
-
-  const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
-  const [deleting, setDeleting] = useState(false);
-
-  const [historyScenario, setHistoryScenario] = useState<Scenario | null>(null);
-  const [historyRuns, setHistoryRuns] = useState<ScenarioRunResult[]>([]);
-  const [historyLoading, setHistoryLoading] = useState(false);
-
-  // Subscribe to Firestore Scenarios & Folders
+    // Subscribe to Firestore Scenarios (both userId & user_id) & Folders
   useEffect(() => {
-    const unsubScenarios = subscribeScenarios(
-      (list) => {
-        setScenarios(list);
+    const auth = getFirebaseAuth();
+    const unsubAuth = onAuthStateChanged(auth, (user) => {
+      if (!user?.uid) {
+        setScenarios([]);
+        setLoading(false);
+        return;
+      }
+
+      const db = getFirebaseDb();
+      const col = collection(db, 'scenarios');
+      let docsCamel: Scenario[] = [];
+      let docsSnake: Scenario[] = [];
+
+      const emitMerged = () => {
+        const map = new Map<string, Scenario>();
+        for (const s of [...docsCamel, ...docsSnake]) {
+          map.set(s.id, s);
+        }
+        setScenarios(Array.from(map.values()));
         setLoading(false);
         setLoadError(null);
-      },
-      (err) => {
-        setLoadError(err.message);
-        setLoading(false);
+      };
+
+      const unsubCamel = onSnapshot(
+        query(col, where('userId', '==', user.uid)),
+        (snap) => {
+          docsCamel = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Scenario);
+          emitMerged();
+        },
+        (err) => {
+          setLoadError(err.message);
+          setLoading(false);
+        }
+      );
+
+      const unsubSnake = onSnapshot(
+        query(col, where('user_id', '==', user.uid)),
+        (snap) => {
+          docsSnake = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Scenario);
+          emitMerged();
+        },
+        (err) => {
+          setLoadError(err.message);
+          setLoading(false);
+        }
+      );
+
+      return () => {
+        unsubCamel();
+        unsubSnake();
+      };
+    });
+
+    const unsubFolders = subscribeFolders((list) => setFolders(list));
+    void Promise.all([fetchModuleRegistry(), fetchSavedConnections()]).then(
+      ([registry, conns]) => {
+        setCatalog(mergeDynamicModules(registry, conns));
       }
     );
-    const unsubFolders = subscribeFolders((list) => setFolders(list));
+
+    return () => {
+      unsubAuth();
+      unsubFolders();
+    };
+  }, []);
+
     void Promise.all([fetchModuleRegistry(), fetchSavedConnections()]).then(
       ([registry, conns]) => {
         setCatalog(mergeDynamicModules(registry, conns));
