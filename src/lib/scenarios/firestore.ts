@@ -569,3 +569,85 @@ export function subscribeWebhookListener(
     }
   );
 }
+import { BUILTIN_MODULE_CATALOG, mergeDynamicModules } from '@/lib/scenarios/catalog';
+import type { ModuleCatalogItem, ModuleDefinition } from '@/lib/types';
+
+// Real-time listener for Admin "Apps & Module Registry"
+export function subscribeAllModulesRegistry(
+  onUpdate: (modules: ModuleCatalogItem[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = getFirebaseDb();
+  const col = collection(db, 'module_definitions');
+
+  return onSnapshot(
+    col,
+    (snap) => {
+      const firestoreMods = snap.docs.map(
+        (d) => ({ id: d.id, ...d.data() }) as unknown as ModuleDefinition
+      );
+      // Built-in catalog + Firestore registry ko merge karo (no dummy data loss)
+      const merged = mergeDynamicModules(firestoreMods, []);
+      onUpdate(merged);
+    },
+    (err) => {
+      // Fallback: agar permission/network issue ho to bhi built-in modules dikhein
+      onUpdate(BUILTIN_MODULE_CATALOG);
+      onError?.(err as Error);
+    }
+  );
+}
+// Real-time listener: User ke saare Draft + Live scenarios (userId aur user_id dono support)
+export function subscribeUserScenarios(
+  uid: string,
+  onUpdate: (scenarios: Scenario[]) => void,
+  onError?: (err: Error) => void
+): Unsubscribe {
+  const db = getFirebaseDb();
+  const col = collection(db, 'scenarios');
+
+  let docsCamel: Scenario[] = [];
+  let docsSnake: Scenario[] = [];
+
+  const emitMerged = () => {
+    const map = new Map<string, Scenario>();
+    for (const s of [...docsCamel, ...docsSnake]) {
+      map.set(s.id, s);
+    }
+    const sorted = Array.from(map.values()).sort((a, b) => {
+      const ta = new Date(a.updatedAt || a.createdAt || 0).getTime();
+      const tb = new Date(b.updatedAt || b.createdAt || 0).getTime();
+      return tb - ta;
+    });
+    onUpdate(sorted);
+  };
+
+  const unsubCamel = onSnapshot(
+    query(col, where('userId', '==', uid)),
+    (snap) => {
+      docsCamel = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Scenario);
+      emitMerged();
+    },
+    (err) => onError?.(err as Error)
+  );
+
+  const unsubSnake = onSnapshot(
+    query(col, where('user_id', '==', uid)),
+    (snap) => {
+      docsSnake = snap.docs.map((d) => ({ id: d.id, ...d.data() }) as Scenario);
+      emitMerged();
+    },
+    (err) => onError?.(err as Error)
+  );
+
+  return () => {
+    unsubCamel();
+    unsubSnake();
+  };
+}
+
+// Direct Delete helper (real-time UI apne aap update hoga)
+export async function deleteScenarioById(scenarioId: string): Promise<void> {
+  const db = getFirebaseDb();
+  await deleteDoc(doc(db, 'scenarios', scenarioId));
+}
