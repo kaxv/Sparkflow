@@ -249,7 +249,7 @@ export function WorkflowBuilder({ mode, initialScenario = null }: WorkflowBuilde
   const rafRef = useRef<number | null>(null);
   const creatingDocPromiseRef = useRef<Promise<string> | null>(null);
 
-  const activePointersRef = useRef>(new Map());
+  const activePointersRef = useRef(new Map<number, { x: number; y: number }>());
   const pinchStateRef = useRef<{ dist: number; midX: number; midY: number } | null>(null);
 
   const dragNodeRef = useRef<{
