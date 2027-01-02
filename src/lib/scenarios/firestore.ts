@@ -570,7 +570,7 @@ export function subscribeWebhookListener(
   );
 }
 import { BUILTIN_MODULE_CATALOG, mergeDynamicModules } from '@/lib/scenarios/catalog';
-import type { ModuleCatalogItem, ModuleDefinition } from '@/lib/types';
+import type { ModuleCatalogItem } from '@/lib/types';
 
 // Real-time listener for Admin "Apps & Module Registry"
 export function subscribeAllModulesRegistry(
