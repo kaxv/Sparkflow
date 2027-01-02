@@ -4,14 +4,30 @@ import { getFirestore, initializeFirestore, type Firestore } from 'firebase/fire
 
 let db: Firestore | undefined;
 
+type Config = { apiKey?: string; authDomain?: string; projectId?: string; appId?: string };
+declare global {
+  interface Window { __FIREBASE_CONFIG__?: Config }
+}
+
+// Runtime values (injected by layout.tsx) win; build-time values are the fallback.
+function getConfig(): Config {
+  const runtime = typeof window === 'undefined' ? undefined : window.__FIREBASE_CONFIG__;
+  return {
+    apiKey: runtime?.apiKey || process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
+    authDomain: runtime?.authDomain || process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
+    projectId: runtime?.projectId || process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
+    appId: runtime?.appId || process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
+  };
+}
+
+export function missingFirebaseConfig(): string[] {
+  const config = getConfig();
+  const names: [keyof Config, string][] = [['apiKey', 'API_KEY'], ['authDomain', 'AUTH_DOMAIN'], ['projectId', 'PROJECT_ID'], ['appId', 'APP_ID']];
+  return names.filter(([key]) => !config[key]).map(([, name]) => `NEXT_PUBLIC_FIREBASE_${name}`);
+}
+
 function getFirebaseApp(): FirebaseApp {
-  if (getApps().length) return getApp();
-  return initializeApp({
-    apiKey: process.env.NEXT_PUBLIC_FIREBASE_API_KEY,
-    authDomain: process.env.NEXT_PUBLIC_FIREBASE_AUTH_DOMAIN,
-    projectId: process.env.NEXT_PUBLIC_FIREBASE_PROJECT_ID,
-    appId: process.env.NEXT_PUBLIC_FIREBASE_APP_ID,
-  });
+  return getApps().length ? getApp() : initializeApp(getConfig());
 }
 
 export function getFirebaseAuth(): Auth {
