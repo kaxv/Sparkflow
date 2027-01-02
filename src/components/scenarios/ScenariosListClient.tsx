@@ -130,6 +130,8 @@ export function ScenariosListClient() {
   const [savingFolder, setSavingFolder] = useState(false);
 
   const [moveTargetIds, setMoveTargetIds] = useState<string[] | null>(null);
+  const [moveFolderId, setMoveFolderId] = useState<string>('uncategorised');
+
     // Subscribe to Firestore Scenarios (both userId & user_id) & Folders
   useEffect(() => {
     const auth = getFirebaseAuth();
