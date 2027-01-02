@@ -3,7 +3,6 @@
 import {  addDoc,  collection,  deleteDoc,  doc,  getDoc,  getDocs,  limit, onSnapshot,  orderBy,  query,  setDoc,  updateDoc,  where,  writeBatch,  type Unsubscribe,} from 'firebase/firestore';
 import { getFirebaseDb, getFirebaseAuth } from '@/lib/firebase/client'; // apne repo ka exact path lagayein
 import type { ModuleDefinition,  SavedConnection,  Scenario,  ScenarioFolder, ScenarioRunResult,  ScenarioSchedule,  ScenarioSettings,  WebhookCaptureState,} from '@/lib/types';
-import type { Scenario } from '@/lib/types';
 
 export async function listUserScenarios(uid: string): Promise<Scenario[]> {
   const db = getFirebaseDb();
