@@ -5,3 +5,9 @@
 4. `npm run dev`. Deploy with `npm run deploy`.
 
 Admin access needs the custom claim `admin: true` on your user (set it once with the Firebase Admin SDK).
+
+## Cloudflare
+- Build command: `npm run build:cf`. Deploy command: `npx wrangler deploy`.
+- Add `NEXT_PUBLIC_*` values as **build** variables (also add the API key as a runtime variable).
+- Add `FIREBASE_SERVICE_ACCOUNT_JSON` as a **runtime secret**.
+- Webhook URL: `POST /api/webhooks/<webhookId>`.
