@@ -1,0 +1,42 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() { return request.auth != null; }
+    function isAdmin() { return signedIn() && request.auth.token.get('admin', false) == true; }
+    function owns() {
+      return signedIn() && (resource.data.userId == request.auth.uid || resource.data.user_id == request.auth.uid);
+    }
+    function validOwner() {
+      let d = request.resource.data;
+      return signedIn() && d.keys().hasAny(['userId', 'user_id'])
+        && d.get('userId', request.auth.uid) == request.auth.uid
+        && d.get('user_id', request.auth.uid) == request.auth.uid;
+    }
+
+    match /{document=**} { allow read, write: if false; }
+
+    match /scenarios/{id} {
+      allow read, delete: if isAdmin() || owns();
+      allow create: if isAdmin() || validOwner();
+      allow update: if isAdmin() || (owns() && validOwner());
+    }
+    match /connections/{id} {
+      allow read, delete: if isAdmin() || owns();
+      allow create: if isAdmin() || validOwner();
+      allow update: if isAdmin() || (owns() && validOwner());
+    }
+    match /webhooks/{id} {
+      allow read, delete: if isAdmin() || owns();
+      allow create: if isAdmin() || validOwner();
+      allow update: if isAdmin() || (owns() && validOwner());
+    }
+    match /executions/{id} {
+      allow read, delete: if isAdmin() || owns();
+      allow create: if isAdmin() || validOwner();
+      allow update: if isAdmin() || (owns() && validOwner());
+    }
+    match /module_definitions/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /app_settings/{id} { allow read: if signedIn(); allow write: if isAdmin(); }
+    match /global_variables/{id} { allow read, write: if isAdmin(); }
+  }
+}
