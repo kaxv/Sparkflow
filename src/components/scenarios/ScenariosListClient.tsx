@@ -131,6 +131,13 @@ export function ScenariosListClient() {
 
   const [moveTargetIds, setMoveTargetIds] = useState<string[] | null>(null);
   const [moveFolderId, setMoveFolderId] = useState<string>('uncategorised');
+  const [deleteTargetIds, setDeleteTargetIds] = useState<string[] | null>(null);
+  const [deleting, setDeleting] = useState(false);
+
+  const [historyScenario, setHistoryScenario] = useState<Scenario | null>(null);
+  const [historyRuns, setHistoryRuns] = useState<ScenarioRunResult[]>([]);
+  const [historyLoading, setHistoryLoading] = useState(false);
+
 
     // Subscribe to Firestore Scenarios (both userId & user_id) & Folders
   useEffect(() => {
