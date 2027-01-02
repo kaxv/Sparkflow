@@ -1,14 +1,13 @@
 'use client';
 import { useEffect, useState, type FormEvent } from 'react';
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut, type User } from 'firebase/auth';
-import { getFirebaseAuth } from '@/lib/firebase/client';
+import { getFirebaseAuth, missingFirebaseConfig } from '@/lib/firebase/client';
 import { createScenario, subscribeScenarios } from '@/lib/scenarios/firestore';
 import type { Scenario } from '@/lib/types';
 import { PageSkeleton, Skeleton } from '@/components/ui/Skeleton';
 
 const button = 'rounded-lg bg-indigo-600 px-4 py-2.5 font-medium text-white disabled:opacity-60';
 const input = 'mt-1 w-full rounded-lg border border-slate-300 bg-transparent px-3 py-2.5 dark:border-slate-700';
-const configured = Boolean(process.env.NEXT_PUBLIC_FIREBASE_API_KEY);
 
 function message(error: unknown): string {
   const code = (error as { code?: string } | null)?.code;
@@ -91,10 +90,13 @@ function Dashboard({ user }: { user: User }) {
 export default function HomeClient() {
   const [user, setUser] = useState<User | null | undefined>(undefined);
 
-  useEffect(() => (configured ? onAuthStateChanged(getFirebaseAuth(), setUser) : undefined), []);
+  const [missing] = useState(missingFirebaseConfig);
+  const configured = missing.length === 0;
+
+  useEffect(() => (configured ? onAuthStateChanged(getFirebaseAuth(), setUser) : undefined), [configured]);
 
   if (!configured) {
-    return <p role="alert" className="p-6">Firebase config is missing. Add the NEXT_PUBLIC_FIREBASE_* build variables and deploy again.</p>;
+    return <p role="alert" className="p-6">Firebase config is missing: {missing.join(', ')}. Add these in the Worker under Settings, Variables and Secrets.</p>;
   }
   if (user === undefined) return <PageSkeleton />;
   return user ? <Dashboard key={user.uid} user={user} /> : <LoginForm />;
